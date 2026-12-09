@@ -1,5 +1,10 @@
 import { esc, type Row } from './db';
 
+// Aturan versioning: versi aplikasi dimulai 1.0.0 pada commit ini; SETIAP
+// commit berikutnya menaikkan patch +1 (1.0.0 → 1.0.1 → 1.0.2, dst).
+// APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
+export const APP_VERSION = '1.0.0';
+
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
 [data-theme="light"]{--bg:#f4f6fb;--card:#ffffff;--card2:#eef1f8;--text:#171c2b;--muted:#5b6478;--line:#dbe1ee;--accent:#6a4dff;--accent2:#7c5cff;--ok:#16a34a;--warn:#b45309;--bad:#dc2626;--input:#ffffff}
@@ -115,7 +120,7 @@ export function layout(title: string, user: Row | null, body: string, extra = ''
     ? `<aside class="sidebar"><div class="side-logo">muse-piket</div>
     <nav class="side-nav">${menu.map((m) => tautan(m, 'side-link', true)).join('')}</nav>
     <div class="side-bottom">
-      <button class="side-tema" onclick="toggleTema()">🌙/☀️ Ganti tema</button>
+      <button class="side-tema" onclick="toggleTema()" aria-label="Ganti tema"><span class="tema-ikon">☀️</span> Ganti tema</button>
       <div class="side-user"><span class="avatar">${esc((user.nama || '?').trim().charAt(0).toUpperCase())}</span>
       <span><span class="nama">${esc(user.nama)}</span><br><span class="peran">${esc(user.peran)}</span></span>
       <a class="keluar" href="/logout">Keluar</a></div>
@@ -123,17 +128,20 @@ export function layout(title: string, user: Row | null, body: string, extra = ''
     : '';
   // HP: bottombar hanya ikon (menu + ganti tema + keluar); tanpa pengguna login, toggle tema mengambang di pojok.
   const bottombar = user
-    ? `<nav class="bottombar">${menu.map((m) => tautan(m, 'bottom-link', false)).join('')}<button class="bottom-btn" onclick="toggleTema()" aria-label="Ganti tema">${ikon('tema')}</button><a class="bottom-link" href="/logout" aria-label="Keluar">${ikon('keluar')}</a></nav>`
-    : `<button class="tema-mengambang noprint" onclick="toggleTema()" aria-label="Ganti tema">🌙/☀️</button>`;
+    ? `<nav class="bottombar">${menu.map((m) => tautan(m, 'bottom-link', false)).join('')}<button class="bottom-btn tema-ikon" onclick="toggleTema()" aria-label="Ganti tema">☀️</button><a class="bottom-link" href="/logout" aria-label="Keluar">${ikon('keluar')}</a></nav>`
+    : `<button class="tema-mengambang noprint tema-ikon" onclick="toggleTema()" aria-label="Ganti tema">☀️</button>`;
   return `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} — muse-piket</title><link rel="manifest" href="/public/manifest.json"><style>${CSS}</style></head>
 <body>${sidebar}${bottombar}
 <div class="main"><div class="wrap">${body}</div>
-<footer class="footer"><div>© 2026 GezyTech App · Dikembangkan oleh <b>PakGun</b></div><div>muse-piket — SMP Negeri 1 Punggur</div></footer></div>
+<footer class="footer"><div>© 2026 GezyTech App · Dikembangkan oleh <b>PakGun</b></div><div>Versi ${APP_VERSION}</div></footer></div>
 <script>
 function temaAwal(){try{return localStorage.getItem('mp-tema')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'gelap')}catch(e){return 'gelap'}}
+// Ikon toggle tema mengikuti tema saat ini: 🌙 bila terang, ☀️ bila gelap.
+function segarkanIkonTema(){var terang=document.documentElement.getAttribute('data-theme')==='light';document.querySelectorAll('.tema-ikon').forEach(function(el){el.textContent=terang?'🌙':'☀️';});}
 document.documentElement.setAttribute('data-theme',temaAwal()==='light'?'light':'dark');
-function toggleTema(){var t=document.documentElement.getAttribute('data-theme')==='light'?'gelap':'light';document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark');try{localStorage.setItem('mp-tema',t)}catch(e){}}
+segarkanIkonTema();
+function toggleTema(){var t=document.documentElement.getAttribute('data-theme')==='light'?'gelap':'light';document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark');try{localStorage.setItem('mp-tema',t)}catch(e){}segarkanIkonTema();}
 </script>${extra}</body></html>`;
 }
 
