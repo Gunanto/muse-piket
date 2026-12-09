@@ -2,8 +2,10 @@
 -- Perintah Pak Gun 9 Des 2026 13.04 WIB: "pengaturan jadwal piket
 -- jangan pakai tanggal, tapi pakai HARI" dan "1 guru 1 hari piket".
 -- KOREKSI Pak Gun 13.06 WIB: 1 hari BOLEH diisi banyak guru piket
--- (6–8 orang, tergantung jumlah guru dan kebijakan sekolah); yang
--- tetap berlaku: 1 guru = 1 hari piket per minggu.
+-- (biasanya 6–8 orang, tergantung jumlah guru dan kebijakan sekolah).
+-- KOREKSI Pak Gun 13.48 WIB: angka 6–8 itu CONTOH, bukan batas kunci —
+-- batasnya minimal 1, maksimal 20 guru per hari. Yang tetap berlaku:
+-- 1 guru = 1 hari piket per minggu.
 -- Kunci unik yang benar: UNIQUE(hari, guru_id) + UNIQUE(guru_id);
 -- TIDAK ada UNIQUE(hari).
 -- Hari: 1=Senin s.d. 6=Sabtu (Minggu tidak ada piket), sama dengan
