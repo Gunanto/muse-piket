@@ -16,6 +16,7 @@
     "dev": "bun --watch run src/index.ts",
     "migrate": "bun run scripts/migrate.ts",
     "seed": "bun run scripts/seed.ts",
+    "seed:kelas": "bun run scripts/seed-kelas.ts",
     "seed:test": "bun run scripts/seed-test.ts",
     "start": "bun run src/index.ts",
     "test": "bun test"
