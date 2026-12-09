@@ -12,4 +12,4 @@ Laporan harian wali kelas sekali klik ke grup WA dan Telegram.
 
 Stack: Bun + Elysia + MariaDB. Deploy native VPS (systemd + Nginx, tanpa Docker).
 
-Status: rancangan v1.1 sudah ada di `docs/Rancangan-muse-piket-v1.1.pdf`. Kode MVP belum dibangun.
+Status: rancangan v1.2 sudah ada di `docs/Rancangan-muse-piket-v1.2.pdf`. Kode MVP belum dibangun.
