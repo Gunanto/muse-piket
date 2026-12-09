@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeAll } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import mysql from 'mysql2/promise';
 import { app } from '../src/index';
 import { hashPassword } from '../src/auth';
@@ -17,6 +17,7 @@ let tokens: string[] = [];
 let jadwalId = 0;
 let guruCookie = '';
 let piketCookie = '';
+let piket2Cookie = '';
 let adminCookie = '';
 let muridCookie = '';
 let ortuCookie = '';
@@ -27,6 +28,12 @@ const jamMulaiBesok = (() => {
   const d = new Date(Date.now() + 60 * 60 * 1000);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:00`;
 })();
+
+/** Hari-dalam-minggu (1=Senin..7=Minggu) dari tanggal 'YYYY-MM-DD'. */
+const hariDariTanggal = (s: string) => {
+  const [y, m, d] = s.split('-').map(Number);
+  return ((new Date(y, m - 1, d).getDay() + 6) % 7) + 1;
+};
 
 async function login(username: string, password: string): Promise<string> {
   const r = await app.handle(
@@ -56,8 +63,9 @@ beforeAll(async () => {
   await admin.query('DROP DATABASE IF EXISTS muse_piket_test; CREATE DATABASE muse_piket_test CHARACTER SET utf8mb4');
   await admin.end();
   const conn = await mysql.createConnection(cfg);
-  const sql = readFileSync(new URL('../migrations/001_init.sql', import.meta.url), 'utf8');
-  await conn.query(sql);
+  for (const f of readdirSync(new URL('../migrations', import.meta.url).pathname).filter((x: string) => x.endsWith('.sql')).sort()) {
+    await conn.query(readFileSync(new URL(`../migrations/${f}`, import.meta.url), 'utf8'));
+  }
   const mkUser = async (username: string, nama: string, peran: string, pw: string) => {
     const [r]: any = await conn.query(
       'INSERT INTO users (username, password_hash, nama, peran) VALUES (?, ?, ?, ?)',
@@ -91,13 +99,17 @@ beforeAll(async () => {
     [kelasId, guruId, 'Matematika', 3, jamMulaiBesok, '23:59:00'],
   );
   jadwalId = Number(jr.insertId);
-  await conn.query('INSERT INTO jadwal_piket (tanggal, guru_id) VALUES (?, ?)', [tgl, piketId]);
-  await conn.query('INSERT INTO jadwal_piket (tanggal, guru_id) VALUES (?, ?)', ['2026-12-10', piketId]);
+  // Piket diatur per hari: piket-uji dan piket2-uji sama-sama piket hari Kamis (2026-12-10).
+  const hariKamis = hariDariTanggal('2026-12-10');
+  const piket2Id = await mkUser('piket2-uji', 'Guru Piket Dua Uji', 'GURU', 'piket123');
+  await conn.query('INSERT INTO jadwal_piket (hari, guru_id) VALUES (?, ?)', [hariKamis, piketId]);
+  await conn.query('INSERT INTO jadwal_piket (hari, guru_id) VALUES (?, ?)', [hariKamis, piket2Id]);
   await conn.end();
 
   adminCookie = await login('admin', 'admin123');
   guruCookie = await login('guru-uji', 'guru123');
   piketCookie = await login('piket-uji', 'piket123');
+  piket2Cookie = await login('piket2-uji', 'piket123');
   muridCookie = await login('9000001', '9000001');
   ortuCookie = await login('ortu-uji', 'ortu123');
 }, 60000);
@@ -230,6 +242,26 @@ describe('koreksi manual guru piket', () => {
     const k3d: any = await k3.json();
     expect(k3d.kehadiran.find((x: any) => x.murid_id === target.murid_id).status).toBe('SAKIT');
     void kd;
+  });
+  test('dua guru piket di hari yang sama sama-sama boleh koreksi', async () => {
+    const s2 = await req('/api/sesi', 'POST', guruCookie, { jadwalId, tanggal: '2026-12-10' });
+    const s2d: any = await s2.json();
+    const k = await req(`/api/sesi/${s2d.sesiId}/kehadiran`, 'GET', piket2Cookie);
+    const kd: any = await k.json();
+    const target = kd.kehadiran.find((x: any) => x.status === 'BELUM_ABSEN');
+    const r = await req(`/api/sesi/${s2d.sesiId}/kehadiran`, 'PUT', piket2Cookie, {
+      items: [{ muridId: target.murid_id, status: 'IZIN' }],
+    });
+    expect(r.status).toBe(200);
+    const k2 = await req(`/api/sesi/${s2d.sesiId}/kehadiran`, 'GET', piket2Cookie);
+    const k2d: any = await k2.json();
+    expect(k2d.kehadiran.find((x: any) => x.murid_id === target.murid_id).status).toBe('IZIN');
+  });
+  test('guru piket hari Kamis tidak bisa koreksi sesi hari Rabu', async () => {
+    const r = await req(`/api/sesi/${sesiId}/kehadiran`, 'PUT', piketCookie, {
+      items: [{ muridId: 1, status: 'SAKIT' }],
+    });
+    expect(r.status).toBe(403);
   });
   test('daftar Belum Absen hanya untuk piket/admin', async () => {
     const r1 = await req(`/api/belum-absen?tanggal=${tgl}`, 'GET', guruCookie);

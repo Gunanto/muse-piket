@@ -28,6 +28,39 @@ export async function getSetting(key: string, fallback: string): Promise<string>
   return row ? row.nilai : fallback;
 }
 
+/** Nama hari 1=Senin..7=Minggu (sesuai kolom `hari` di jadwal/jadwal_piket). */
+export const NAMA_HARI = ['', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+export function namaHari(hari: number): string {
+  return NAMA_HARI[hari] || `Hari ${hari}`;
+}
+
+/**
+ * Tanggal 'YYYY-MM-DD' dari string atau objek Date. Date yang dibaca
+ * dari database (kolom DATE) adalah tengah malam WIB, jadi digeser
+ * +7 jam dulu baru diambil komponen UTC-nya — tanpa itu, proses yang
+ * berjalan di zona UTC akan membaca tanggalnya mundur sehari.
+ */
+export function tanggalStr(t: string | Date): string {
+  if (typeof t === 'string') return t.slice(0, 10);
+  const wib = new Date(t.getTime() + 7 * 3600 * 1000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${wib.getUTCFullYear()}-${p(wib.getUTCMonth() + 1)}-${p(wib.getUTCDate())}`;
+}
+
+/** Hari-dalam-minggu (1=Senin..7=Minggu) dari tanggal 'YYYY-MM-DD' atau objek Date. */
+export function hariDariTanggal(tanggal: string | Date): number {
+  const [y, m, d] = tanggalStr(tanggal).split('-').map(Number);
+  // Konstruktor lokal (tahun, bulan-1, tanggal) — hari dalam minggu
+  // sebuah tanggal kalender sama di zona waktu mana pun.
+  const dow = new Date(y, (m || 1) - 1, d || 1).getDay(); // 0=Minggu..6=Sabtu
+  return ((dow + 6) % 7) + 1;
+}
+
+/** Hari-dalam-minggu hari ini (1=Senin..7=Minggu). */
+export function hariIni(d = new Date()): number {
+  return ((d.getDay() + 6) % 7) + 1;
+}
+
 /** WIB hari ini sebagai YYYY-MM-DD (server berjalan di zona WIB). */
 export function todayStr(d = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0');

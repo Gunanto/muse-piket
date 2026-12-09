@@ -1,4 +1,4 @@
-import { pool, q, q1, todayStr } from '../src/db';
+import { pool, q, q1, hariIni } from '../src/db';
 import { hashPassword } from '../src/auth';
 import { newQrToken, tokenHash } from '../src/qr';
 
@@ -66,10 +66,9 @@ if (!j) {
     [kelasId, guruId, 'Matematika', 3, '09:30:00', '10:50:00'],
   );
 }
-await q('INSERT INTO jadwal_piket (tanggal, guru_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE guru_id = VALUES(guru_id)', [
-  todayStr(),
-  piketId,
-]);
+// Piket diatur per hari: piket-uji bertugas pada hari-dalam-minggu hari ini.
+await q('DELETE FROM jadwal_piket WHERE guru_id = ?', [piketId]);
+await q('INSERT INTO jadwal_piket (hari, guru_id) VALUES (?, ?)', [hariIni(), piketId]);
 
 console.log('seed uji selesai. Login: admin/admin123, guru-uji/guru123, piket-uji/piket123, 9000001/9000001, ortu-uji/ortu123');
 await pool.end();

@@ -1,5 +1,5 @@
 import { Elysia, t } from 'elysia';
-import { pool, q, q1, getSetting, todayStr, minutesOf, timeToMinutes, hhmm, esc, type Row } from './db';
+import { pool, q, q1, getSetting, todayStr, minutesOf, timeToMinutes, hhmm, esc, namaHari, hariIni, type Row } from './db';
 import {
   hashPassword, verifyPassword, createSession, destroySession, userFromToken,
   logAktivitas, isPiketOnDuty, sha256, type User,
@@ -276,7 +276,7 @@ app.put('/api/sesi/:id/kehadiran', async ({ user, params, body }) => {
   const sesi = await q1<Row>('SELECT * FROM sesi_absensi WHERE id = ?', [params.id]);
   if (!sesi) return errJson('Sesi tidak ditemukan', 404);
   if (sesi.status === 'TERKUNCI') return errJson('Sesi sudah terkunci', 422);
-  if (!(await isPiketOnDuty(u, sesi.tanggal))) return errJson('Hanya guru piket bertugas tanggal itu atau admin yang boleh koreksi manual', 403);
+  if (!(await isPiketOnDuty(u, sesi.tanggal))) return errJson('Hanya guru piket bertugas hari itu atau admin yang boleh koreksi manual', 403);
   const items = (body as { items: { muridId: number; status: string; keterangan?: string }[] }).items || [];
   for (const it of items) {
     if (!STATUS_MANUAL.includes(it.status as any)) return errJson(`Status tidak valid: ${it.status}`, 422);
@@ -594,7 +594,7 @@ app.get('/absensi', async ({ user, query, set }) => {
       }).join('');
       daftar = `<form method="post" action="/absensi/simpan">
         <input type="hidden" name="sesiId" value="${sesiId}">
-        ${boleh ? '' : '<p style="color:var(--warn)">Anda bukan guru piket bertugas tanggal ini — tombol Simpan akan ditolak server. Koreksi manual hanya oleh guru piket.</p>'}
+        ${boleh ? '' : '<p style="color:var(--warn)">Anda bukan guru piket bertugas hari ini — tombol Simpan akan ditolak server. Koreksi manual hanya oleh guru piket.</p>'}
         <table><tr><th>Murid</th><th>Status</th></tr>${baris}</table>
         <div class="row" style="margin-top:12px"><button type="button" class="btn ghost" onclick="semuaHadir()">Semua Hadir</button>
         <button class="btn">Simpan</button><button type="button" class="btn ghost" onclick="window.print()">🖨 Print Rekap Kehadiran</button></div></form>
@@ -619,7 +619,7 @@ app.post('/absensi/simpan', async ({ user, body, set }) => {
   if (!sesi) return new Response('Sesi tidak ditemukan', { status: 404 });
   if (sesi.status === 'TERKUNCI') return new Response('Sesi sudah terkunci', { status: 422 });
   if (!(await isPiketOnDuty(u, sesi.tanggal))) {
-    return new Response('Hanya guru piket bertugas tanggal itu atau admin yang boleh koreksi manual', { status: 403 });
+    return new Response('Hanya guru piket bertugas hari itu atau admin yang boleh koreksi manual', { status: 403 });
   }
   const items = Object.entries(b)
     .filter(([k]) => k.startsWith('st_'))
@@ -772,7 +772,7 @@ app.get('/admin', async ({ user }) => {
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
   const kelas = await q<Row>('SELECT * FROM kelas ORDER BY nama');
   const users = await q<Row>('SELECT id, username, nama, peran, aktif FROM users ORDER BY peran, nama');
-  const piket = await q<Row>('SELECT * FROM jadwal_piket ORDER BY tanggal DESC LIMIT 14');
+  const piket = await q<Row>('SELECT jp.*, u.nama AS guru_nama FROM jadwal_piket jp JOIN users u ON u.id = jp.guru_id ORDER BY jp.hari ASC, u.nama ASC');
   const batas = await getSetting('batas_terlambat_menit', '10');
   const body = `<h1>Admin</h1>
   <div class="card"><h2>Tambah kelas</h2><form method="post" action="/admin/kelas"><div class="row"><input name="nama" placeholder="Nama kelas, mis. VII-6" required><input name="tahun_ajaran" value="2026/2027"></div><button class="btn" style="margin-top:10px">Tambah kelas</button></form></div>
@@ -787,11 +787,11 @@ app.get('/admin', async ({ user }) => {
   <select name="peran"><option>ADMIN</option><option>GURU</option><option>MURID</option><option>ORTU</option></select>
   <input name="password" placeholder="Kata sandi awal" required></div><button class="btn" style="margin-top:10px">Tambah pengguna</button></form>
   <p class="muted">Akun murid/ortu juga bisa diterbitkan massal dari impor murid (username murid = NIS).</p></div>
-  <div class="card"><h2>Jadwal piket</h2><form method="post" action="/admin/piket"><div class="row">
-  <input name="tanggal" type="date" value="${todayStr()}" required>
+  <div class="card"><h2>Jadwal piket</h2><p class="muted">Piket diatur per hari (Senin–Sabtu). Satu hari boleh diisi banyak guru piket; satu guru hanya satu hari piket per minggu.</p><form method="post" action="/admin/piket"><div class="row">
+  <select name="hari" required>${[1, 2, 3, 4, 5, 6].map((h) => `<option value="${h}" ${h === hariIni() ? 'selected' : ''}>${namaHari(h)}</option>`).join('')}</select>
   <select name="guru_id">${users.filter((x: any) => x.peran === 'GURU').map((x: any) => `<option value="${x.id}">${esc(x.nama)}</option>`).join('')}</select></div>
   <button class="btn" style="margin-top:10px">Simpan jadwal piket</button></form>
-  <table>${piket.map((p: any) => `<tr><td>${esc(String(p.tanggal).slice(0, 10))}</td><td>${esc(String(p.guru_id))}</td></tr>`).join('')}</table></div>
+  <table><tr><th>Hari</th><th>Guru piket</th></tr>${piket.map((p: any) => `<tr><td>${esc(namaHari(p.hari))}</td><td>${esc(p.guru_nama)}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">Belum ada jadwal piket.</td></tr>'}</table></div>
   <div class="card"><h2>Pengaturan</h2><form method="post" action="/admin/pengaturan"><label>Batas terlambat (menit)</label>
   <input name="batas_terlambat_menit" type="number" value="${esc(batas)}"><button class="btn" style="margin-top:10px">Simpan</button></form></div>
   <div class="card"><h2>Impor murid (CSV)</h2><form method="post" action="/admin/import"><label>Format per baris: nis,nama,kelas[,L/P]</label>
@@ -834,7 +834,30 @@ app.post('/admin/piket', async ({ user, body, set }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
   const b = body as any;
-  await q('INSERT INTO jadwal_piket (tanggal, guru_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE guru_id = VALUES(guru_id)', [b.tanggal, b.guru_id]);
+  const hari = Number(b.hari);
+  if (!Number.isInteger(hari) || hari < 1 || hari > 6) {
+    return new Response('Hari piket harus 1–6 (Senin–Sabtu)', { status: 422 });
+  }
+  const guru = await q1<Row>('SELECT id, nama, peran FROM users WHERE id = ?', [b.guru_id]);
+  if (!guru || guru.peran !== 'GURU') {
+    return new Response('Guru piket tidak ditemukan atau bukan guru', { status: 422 });
+  }
+  const sudahHari = await q1('SELECT id FROM jadwal_piket WHERE hari = ? AND guru_id = ?', [hari, guru.id]);
+  if (sudahHari) {
+    return new Response(`Guru ${guru.nama} sudah terjadwal piket hari ${namaHari(hari)}`, { status: 409 });
+  }
+  const hariLain = await q1<Row>('SELECT hari FROM jadwal_piket WHERE guru_id = ?', [guru.id]);
+  if (hariLain) {
+    return new Response(`Guru ${guru.nama} sudah piket hari ${namaHari(hariLain.hari)} — satu guru hanya satu hari piket per minggu`, { status: 409 });
+  }
+  try {
+    await q('INSERT INTO jadwal_piket (hari, guru_id) VALUES (?, ?)', [hari, guru.id]);
+  } catch (e: any) {
+    if (e?.errno === 1062) {
+      return new Response('Jadwal piket bentrok: guru atau hari itu sudah terdaftar', { status: 409 });
+    }
+    throw e;
+  }
   set.headers.location = '/admin';
   set.status = 302;
   return '';

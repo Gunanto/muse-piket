@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { q, q1, type Row } from './db';
+import { q, q1, hariDariTanggal, type Row } from './db';
 
 export interface User extends Row {
   id: number;
@@ -78,12 +78,18 @@ export async function logAktivitas(
   }
 }
 
-/** Apakah guru ini piket pada tanggal itu (admin selalu cadangan)? */
+/**
+ * Apakah guru ini piket pada tanggal itu (admin selalu cadangan)?
+ * Piket diatur per HARI (Senin–Sabtu); tanggal hanya dipakai untuk
+ * menghitung hari-dalam-minggunya. Satu hari boleh diisi banyak guru
+ * piket; satu guru hanya satu hari piket per minggu.
+ */
 export async function isPiketOnDuty(user: User, tanggal: string): Promise<boolean> {
   if (user.peran === 'ADMIN') return true;
   if (user.peran !== 'GURU') return false;
-  const row = await q1('SELECT id FROM jadwal_piket WHERE tanggal = ? AND guru_id = ?', [
-    tanggal,
+  const hari = hariDariTanggal(tanggal);
+  const row = await q1('SELECT id FROM jadwal_piket WHERE hari = ? AND guru_id = ?', [
+    hari,
     user.id,
   ]);
   return !!row;

@@ -5,8 +5,23 @@ export const CSS = `
 [data-theme="light"]{--bg:#f4f6fb;--card:#ffffff;--card2:#eef1f8;--text:#171c2b;--muted:#5b6478;--line:#dbe1ee;--accent:#6a4dff;--accent2:#7c5cff;--ok:#16a34a;--warn:#b45309;--bad:#dc2626;--input:#ffffff}
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
 a{color:var(--accent2)}button,input,select,textarea{font:inherit;color:var(--text)}
-.topbar{position:sticky;top:0;z-index:10;display:flex;gap:12px;align-items:center;padding:12px 16px;background:var(--card);border-bottom:1px solid var(--line)}
-.topbar b{font-size:18px}.topbar .sp{flex:1}.topbar .user{color:var(--muted);font-size:14px}
+.sidebar{display:flex;flex-direction:column;position:fixed;left:0;top:0;bottom:0;width:232px;background:var(--card);border-right:1px solid var(--line);z-index:20;padding:16px 12px}
+.side-logo{font-size:19px;font-weight:800;padding:4px 10px 14px;border-bottom:1px solid var(--line);margin-bottom:12px}
+.side-nav{display:flex;flex-direction:column;gap:4px;flex:1}
+.side-link{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:10px;color:var(--text);text-decoration:none;font-size:15px}
+.side-link svg{flex:none}
+.side-link.on{background:var(--accent);color:#fff}
+.side-bottom{border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:10px}
+.side-tema{background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:9px 12px;cursor:pointer;text-align:left;font-size:14px}
+.side-user{display:flex;align-items:center;gap:10px}
+.avatar{width:38px;height:38px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;flex:none}
+.side-user .nama{font-size:14px;font-weight:700;line-height:1.3}
+.side-user .peran{font-size:12px;color:var(--muted)}
+.side-user .keluar{margin-left:auto;color:var(--muted);text-decoration:none;font-size:13px;flex:none}
+.main{margin-left:232px;min-height:100vh;display:flex;flex-direction:column}
+.main .wrap{flex:1;width:100%}
+.bottombar{display:none}
+.tema-mengambang{position:fixed;right:16px;bottom:16px;z-index:20;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:999px;padding:10px 14px;cursor:pointer}
 .wrap{max-width:960px;margin:0 auto;padding:16px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
 h1{font-size:22px;margin:4px 0 12px}h2{font-size:17px;margin:0 0 10px}.muted{color:var(--muted);font-size:14px}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.row>*{flex:1;min-width:140px}
@@ -15,9 +30,6 @@ label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
 .btn{display:inline-block;background:var(--accent);color:#fff;border:0;border-radius:10px;padding:11px 18px;cursor:pointer;text-decoration:none;text-align:center;min-height:44px}
 .btn.ghost{background:var(--card2);color:var(--text);border:1px solid var(--line)}
 .btn.danger{background:var(--bad)}.btn.ok{background:var(--ok)}
-.tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
-.tab{padding:9px 16px;border-radius:999px;background:var(--card2);color:var(--text);text-decoration:none;border:1px solid var(--line)}
-.tab.on{background:var(--accent);color:#fff;border-color:var(--accent)}
 table{width:100%;border-collapse:collapse}td,th{padding:9px 6px;border-bottom:1px solid var(--line);text-align:left;font-size:15px}
 th{color:var(--muted);font-size:13px}
 .pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:13px;background:var(--card2);border:1px solid var(--line)}
@@ -30,27 +42,94 @@ th{color:var(--muted);font-size:13px}
 #flash{border-radius:14px;padding:18px;text-align:center;font-size:20px;font-weight:700;margin:12px 0;display:none}
 .kartu{border:1px solid var(--line);border-radius:10px;padding:10px;width:85mm;min-height:55mm;background:#fff;color:#111;display:inline-block;margin:6px;vertical-align:top}
 .kartu img{width:80px;height:80px}.kartu b{font-size:15px}
-@media(max-width:640px){.wrap{padding:10px}td,th{font-size:14px}.topbar .user{display:none}}
-@media print{.topbar,.tabs,.noprint{display:none!important}body{background:#fff;color:#000}.card{border:1px solid #999;break-inside:avoid}}
+.footer{max-width:960px;margin:8px auto 24px;padding:12px 16px;border-top:1px solid var(--line);color:var(--muted);font-size:13px;text-align:center;line-height:1.6}
+.footer b{color:var(--text)}
+@media(max-width:640px){.wrap{padding:10px}td,th{font-size:14px}
+.sidebar{display:none}
+.main{margin-left:0;padding-bottom:64px}
+.bottombar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--card);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom));justify-content:space-around;align-items:center}
+.bottom-link{display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;color:var(--muted);text-decoration:none}
+.bottom-link.on{background:var(--accent);color:#fff}
+.bottom-btn{background:none;border:0;color:var(--muted);width:44px;height:44px;border-radius:12px;cursor:pointer;display:flex;align-items:center;justify-content:center}}
+@media print{.sidebar,.bottombar,.noprint,.footer,.tema-mengambang{display:none!important}.main{margin-left:0}body{background:#fff;color:#000}.card{border:1px solid #999;break-inside:avoid}}
 `;
 
+const IKON: Record<string, string> = {
+  beranda: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
+  scan: '<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
+  absensi: '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M9 13l2 2 4-4"/>',
+  rekap: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
+  kartu: '<rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/>',
+  admin: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+  saya: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  anak: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  tema: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+  keluar: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+};
+
+function ikon(nama: string): string {
+  return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IKON[nama] || ''}</svg>`;
+}
+
+interface MenuItem {
+  kunci: string;
+  label: string;
+  href: string;
+}
+
+function menuUntuk(user: Row | null): MenuItem[] {
+  if (!user) return [];
+  const m: MenuItem[] = [{ kunci: 'beranda', label: 'Beranda', href: '/' }];
+  if (user.peran === 'GURU' || user.peran === 'ADMIN') {
+    m.push(
+      { kunci: 'scan', label: 'Scan', href: '/scan' },
+      { kunci: 'absensi', label: 'Absensi Siswa', href: '/absensi' },
+      { kunci: 'rekap', label: 'Rekap', href: '/rekap' },
+      { kunci: 'kartu', label: 'Kartu QR', href: '/kartu' },
+    );
+  }
+  if (user.peran === 'ADMIN') m.push({ kunci: 'admin', label: 'Admin', href: '/admin' });
+  if (user.peran === 'MURID') m.push({ kunci: 'saya', label: 'Kehadiran Saya', href: '/saya' });
+  if (user.peran === 'ORTU') m.push({ kunci: 'anak', label: 'Anak Saya', href: '/anak' });
+  return m;
+}
+
+function kunciAktif(title: string): string {
+  if (title === 'Beranda') return 'beranda';
+  if (title === 'Scan QR') return 'scan';
+  if (title === 'Absensi Siswa') return 'absensi';
+  if (title === 'Rekap') return 'rekap';
+  if (title === 'Kartu QR' || title === 'Kartu diterbitkan' || title === 'Cetak Kartu') return 'kartu';
+  if (title === 'Admin') return 'admin';
+  if (title === 'Kehadiran Saya') return 'saya';
+  if (title === 'Anak Saya') return 'anak';
+  return '';
+}
+
 export function layout(title: string, user: Row | null, body: string, extra = ''): string {
-  const nav = user
-    ? `<div class="tabs">
-      <a class="tab" href="/">Beranda</a>
-      ${user.peran === 'GURU' || user.peran === 'ADMIN' ? '<a class="tab" href="/scan">Scan</a><a class="tab" href="/absensi">Absensi Siswa</a><a class="tab" href="/rekap">Rekap</a><a class="tab" href="/kartu">Kartu QR</a>' : ''}
-      ${user.peran === 'ADMIN' ? '<a class="tab" href="/admin">Admin</a>' : ''}
-      ${user.peran === 'MURID' ? '<a class="tab" href="/saya">Kehadiran Saya</a>' : ''}
-      ${user.peran === 'ORTU' ? '<a class="tab" href="/anak">Anak Saya</a>' : ''}
-      </div>`
+  const menu = menuUntuk(user);
+  const aktif = kunciAktif(title);
+  const tautan = (item: MenuItem, cls: string, denganLabel: boolean) =>
+    `<a class="${cls}${item.kunci === aktif ? ' on' : ''}" href="${item.href}" aria-label="${esc(item.label)}"${item.kunci === aktif ? ' aria-current="page"' : ''}>${ikon(item.kunci)}${denganLabel ? `<span>${esc(item.label)}</span>` : ''}</a>`;
+  const sidebar = user
+    ? `<aside class="sidebar"><div class="side-logo">muse-piket</div>
+    <nav class="side-nav">${menu.map((m) => tautan(m, 'side-link', true)).join('')}</nav>
+    <div class="side-bottom">
+      <button class="side-tema" onclick="toggleTema()">🌙/☀️ Ganti tema</button>
+      <div class="side-user"><span class="avatar">${esc((user.nama || '?').trim().charAt(0).toUpperCase())}</span>
+      <span><span class="nama">${esc(user.nama)}</span><br><span class="peran">${esc(user.peran)}</span></span>
+      <a class="keluar" href="/logout">Keluar</a></div>
+    </div></aside>`
     : '';
+  // HP: bottombar hanya ikon (menu + ganti tema + keluar); tanpa pengguna login, toggle tema mengambang di pojok.
+  const bottombar = user
+    ? `<nav class="bottombar">${menu.map((m) => tautan(m, 'bottom-link', false)).join('')}<button class="bottom-btn" onclick="toggleTema()" aria-label="Ganti tema">${ikon('tema')}</button><a class="bottom-link" href="/logout" aria-label="Keluar">${ikon('keluar')}</a></nav>`
+    : `<button class="tema-mengambang noprint" onclick="toggleTema()" aria-label="Ganti tema">🌙/☀️</button>`;
   return `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} — muse-piket</title><link rel="manifest" href="/public/manifest.json"><style>${CSS}</style></head>
-<body><div class="topbar"><b>muse-piket</b><span class="sp"></span>
-${user ? `<span class="user">${esc(user.nama)} · ${esc(user.peran)}</span>` : ''}
-<button class="btn ghost noprint" style="padding:7px 12px;min-height:36px" onclick="toggleTema()">🌙/☀️</button>
-${user ? '<a class="btn ghost noprint" style="padding:7px 12px;min-height:36px" href="/logout">Keluar</a>' : ''}</div>
-<div class="wrap">${nav}${body}</div>
+<body>${sidebar}${bottombar}
+<div class="main"><div class="wrap">${body}</div>
+<footer class="footer"><div>© 2026 GezyTech App · Dikembangkan oleh <b>PakGun</b></div><div>muse-piket — SMP Negeri 1 Punggur</div></footer></div>
 <script>
 function temaAwal(){try{return localStorage.getItem('mp-tema')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'gelap')}catch(e){return 'gelap'}}
 document.documentElement.setAttribute('data-theme',temaAwal()==='light'?'light':'dark');
