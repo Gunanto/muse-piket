@@ -2,5 +2,3 @@ node_modules/
 .env
 *.log
 .DS_Store
-# Berkas CSV akun awal (berisi kata sandi) — JANGAN PERNAH di-commit.
-data/pengguna.csv

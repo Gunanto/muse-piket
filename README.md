@@ -38,16 +38,6 @@ Data uji (fiktif): `bun run seed:test` — kelas VII-6 berisi 5 murid uji, jadwa
 Matematika Rabu 09.30–10.50, akun guru-uji/guru123, piket-uji/piket123,
 murid 9000001/9000001, ortu-uji/ortu123.
 
-Seeder kelas Genap 2026/2027 (24 kelas 7-1 s.d. 9-8):
-`bun run migrate` lalu `bun run seed:kelas`.
-
-Seeder pengguna (guru/staf) — kata sandi tidak pernah masuk repo:
-siapkan `data/pengguna.csv` dari sumber admin (format
-`username,nama,password,peran`, contoh di `data/pengguna.csv.example`),
-lalu `bun run seed:pengguna [berkas.csv]`. Akun yang sudah ada dilewati
-(sandi tidak ditimpa); akun baru wajib ganti sandi saat login pertama.
-Hapus berkas CSV dari server sesudah selesai.
-
 ## Deploy (VPS, di tangan Pak Gun)
 
 ```sh
