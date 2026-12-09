@@ -1,9 +1,9 @@
 import { esc, type Row } from './db';
 
-// Aturan versioning: versi aplikasi dimulai 1.0.0 pada commit ini; SETIAP
-// commit berikutnya menaikkan patch +1 (1.0.0 → 1.0.1 → 1.0.2, dst).
+// Aturan versioning: versi aplikasi dimulai 1.0.0; SETIAP commit menaikkan
+// patch +1 (1.0.0 → 1.0.1 → 1.0.2, dst).
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.1';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -17,7 +17,6 @@ a{color:var(--accent2)}button,input,select,textarea{font:inherit;color:var(--tex
 .side-link svg{flex:none}
 .side-link.on{background:var(--accent);color:#fff}
 .side-bottom{border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:10px}
-.side-tema{background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:9px 12px;cursor:pointer;text-align:left;font-size:14px}
 .side-user{display:flex;align-items:center;gap:10px}
 .avatar{width:38px;height:38px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;flex:none}
 .side-user .nama{font-size:14px;font-weight:700;line-height:1.3}
@@ -25,6 +24,14 @@ a{color:var(--accent2)}button,input,select,textarea{font:inherit;color:var(--tex
 .side-user .keluar{margin-left:auto;color:var(--muted);text-decoration:none;font-size:13px;flex:none}
 .main{margin-left:232px;min-height:100vh;display:flex;flex-direction:column}
 .main .wrap{flex:1;width:100%}
+.topbar{position:sticky;top:0;z-index:15;display:flex;align-items:center;gap:6px;background:var(--card);border-bottom:1px solid var(--line);padding:8px 16px}
+.top-kiri{flex:1;font-size:17px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top-logo{display:none}
+.top-btn{background:none;border:0;color:var(--text);width:40px;height:40px;border-radius:10px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex:none;font-size:19px}
+.top-btn:hover{background:var(--card2)}
+.top-notif{position:relative;display:flex}
+.notif-panel{position:absolute;right:0;top:calc(100% + 8px);width:260px;max-width:80vw;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;box-shadow:0 8px 24px rgba(0,0,0,.35);z-index:30}
+.notif-panel p{margin:0}
 .bottombar{display:none}
 .tema-mengambang{position:fixed;right:16px;bottom:16px;z-index:20;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:999px;padding:10px 14px;cursor:pointer}
 .wrap{max-width:960px;margin:0 auto;padding:16px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
@@ -55,8 +62,8 @@ th{color:var(--muted);font-size:13px}
 .bottombar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--card);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom));justify-content:space-around;align-items:center}
 .bottom-link{display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;color:var(--muted);text-decoration:none}
 .bottom-link.on{background:var(--accent);color:#fff}
-.bottom-btn{background:none;border:0;color:var(--muted);width:44px;height:44px;border-radius:12px;cursor:pointer;display:flex;align-items:center;justify-content:center}}
-@media print{.sidebar,.bottombar,.noprint,.footer,.tema-mengambang{display:none!important}.main{margin-left:0}body{background:#fff;color:#000}.card{border:1px solid #999;break-inside:avoid}}
+.topbar{padding:8px 12px}.top-judul{display:none}.top-logo{display:inline}}
+@media print{.sidebar,.topbar,.bottombar,.noprint,.footer,.tema-mengambang{display:none!important}.main{margin-left:0}body{background:#fff;color:#000}.card{border:1px solid #999;break-inside:avoid}}
 `;
 
 const IKON: Record<string, string> = {
@@ -69,6 +76,7 @@ const IKON: Record<string, string> = {
   saya: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
   anak: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   tema: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+  lonceng: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
   keluar: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
 };
 
@@ -120,20 +128,28 @@ export function layout(title: string, user: Row | null, body: string, extra = ''
     ? `<aside class="sidebar"><div class="side-logo">muse-piket</div>
     <nav class="side-nav">${menu.map((m) => tautan(m, 'side-link', true)).join('')}</nav>
     <div class="side-bottom">
-      <button class="side-tema" onclick="toggleTema()" aria-label="Ganti tema"><span class="tema-ikon">☀️</span> Ganti tema</button>
       <div class="side-user"><span class="avatar">${esc((user.nama || '?').trim().charAt(0).toUpperCase())}</span>
       <span><span class="nama">${esc(user.nama)}</span><br><span class="peran">${esc(user.peran)}</span></span>
       <a class="keluar" href="/logout">Keluar</a></div>
     </div></aside>`
     : '';
-  // HP: bottombar hanya ikon (menu + ganti tema + keluar); tanpa pengguna login, toggle tema mengambang di pojok.
+  // HP: bottombar hanya ikon navigasi + keluar; toggle tema pindah ke topbar.
+  // Tanpa pengguna login (halaman login), toggle tema mengambang di pojok.
   const bottombar = user
-    ? `<nav class="bottombar">${menu.map((m) => tautan(m, 'bottom-link', false)).join('')}<button class="bottom-btn tema-ikon" onclick="toggleTema()" aria-label="Ganti tema">☀️</button><a class="bottom-link" href="/logout" aria-label="Keluar">${ikon('keluar')}</a></nav>`
+    ? `<nav class="bottombar">${menu.map((m) => tautan(m, 'bottom-link', false)).join('')}<a class="bottom-link" href="/logout" aria-label="Keluar">${ikon('keluar')}</a></nav>`
     : `<button class="tema-mengambang noprint tema-ikon" onclick="toggleTema()" aria-label="Ganti tema">☀️</button>`;
+  // Topbar: di atas kolom konten (kanan sidebar di laptop, selebar layar di HP).
+  // Kiri judul halaman (laptop) atau "muse-piket" (HP); kanan ikon tema + lonceng.
+  const topbar = user
+    ? `<header class="topbar"><div class="top-kiri"><span class="top-judul">${esc(title || 'muse-piket')}</span><span class="top-logo">muse-piket</span></div>
+    <button class="top-btn tema-ikon" onclick="toggleTema()" aria-label="Ganti tema">☀️</button>
+    <div class="top-notif"><button class="top-btn" id="notifBtn" onclick="toggleNotifikasi(event)" aria-label="Notifikasi" aria-expanded="false">${ikon('lonceng')}</button>
+    <div class="notif-panel" id="notifPanel" hidden><p class="muted">Belum ada notifikasi</p></div></div></header>`
+    : '';
   return `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} — muse-piket</title><link rel="manifest" href="/public/manifest.json"><style>${CSS}</style></head>
 <body>${sidebar}${bottombar}
-<div class="main"><div class="wrap">${body}</div>
+<div class="main">${topbar}<div class="wrap">${body}</div>
 <footer class="footer"><div>© 2026 GezyTech App · Dikembangkan oleh <b>PakGun</b></div><div>Versi ${APP_VERSION}</div></footer></div>
 <script>
 function temaAwal(){try{return localStorage.getItem('mp-tema')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'gelap')}catch(e){return 'gelap'}}
@@ -142,6 +158,9 @@ function segarkanIkonTema(){var terang=document.documentElement.getAttribute('da
 document.documentElement.setAttribute('data-theme',temaAwal()==='light'?'light':'dark');
 segarkanIkonTema();
 function toggleTema(){var t=document.documentElement.getAttribute('data-theme')==='light'?'gelap':'light';document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark');try{localStorage.setItem('mp-tema',t)}catch(e){}segarkanIkonTema();}
+// Panel notifikasi: belum ada sistem notifikasi di belakangnya.
+function toggleNotifikasi(ev){if(ev)ev.stopPropagation();var p=document.getElementById('notifPanel');if(!p)return;var buka=p.hidden;p.hidden=!buka;var b=document.getElementById('notifBtn');if(b)b.setAttribute('aria-expanded',String(buka));}
+document.addEventListener('click',function(){var p=document.getElementById('notifPanel');if(p&&!p.hidden){p.hidden=true;var b=document.getElementById('notifBtn');if(b)b.setAttribute('aria-expanded','false');}});
 </script>${extra}</body></html>`;
 }
 
