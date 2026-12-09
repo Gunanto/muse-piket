@@ -1,0 +1,16 @@
+[Unit]
+Description=muse-piket — Aplikasi Absensi Murid QR
+After=network.target mariadb.service
+Wants=mariadb.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/muse-piket
+EnvironmentFile=/opt/muse-piket/.env
+ExecStart=/root/.bun/bin/bun run src/index.ts
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

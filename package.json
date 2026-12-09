@@ -1,0 +1,25 @@
+{
+  "dependencies": {
+    "elysia": "1.4.0",
+    "mysql2": "3.14.0",
+    "qrcode": "1.5.4"
+  },
+  "description": "Aplikasi absensi murid dengan kartu QR — SMPN 1 Punggur",
+  "devDependencies": {
+    "@types/qrcode": "1.5.5",
+    "bun-types": "^1.4.5",
+    "typescript": "5.9.3"
+  },
+  "name": "muse-piket",
+  "private": true,
+  "scripts": {
+    "dev": "bun --watch run src/index.ts",
+    "migrate": "bun run scripts/migrate.ts",
+    "seed": "bun run scripts/seed.ts",
+    "seed:test": "bun run scripts/seed-test.ts",
+    "start": "bun run src/index.ts",
+    "test": "bun test"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}
