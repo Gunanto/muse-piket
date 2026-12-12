@@ -1,0 +1,119 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  normalizeClassCode,
+  nisMatchKeys,
+  matchMuridLocal,
+  peranStafDariRoles,
+  directoryConfig,
+  syncConfigured,
+} from '../src/sync';
+
+describe('normalizeClassCode', () => {
+  test('kode kanonis dan varian lokal', () => {
+    expect(normalizeClassCode('7.1')).toBe('7.1');
+    expect(normalizeClassCode('7-1')).toBe('7.1');
+    expect(normalizeClassCode('7/1')).toBe('7.1');
+    expect(normalizeClassCode('7.01')).toBe('7.1');
+    expect(normalizeClassCode('VII-1')).toBe('7.1');
+    expect(normalizeClassCode('VIII.3')).toBe('8.3');
+    expect(normalizeClassCode('IX-8')).toBe('9.8');
+    expect(normalizeClassCode('Kelas 7.1')).toBe('7.1');
+    expect(normalizeClassCode('KELAS VII-6')).toBe('7.6');
+  });
+
+  test('nama bebas tidak ditebak', () => {
+    expect(normalizeClassCode('Tujuh Satu')).toBeNull();
+    expect(normalizeClassCode('7A')).toBeNull();
+    expect(normalizeClassCode('')).toBeNull();
+    expect(normalizeClassCode(null)).toBeNull();
+  });
+});
+
+describe('nisMatchKeys', () => {
+  test('nol depan hilang dikenali', () => {
+    expect(nisMatchKeys('0137920731')).toContain('137920731');
+    expect(nisMatchKeys('133843832')).toEqual(['133843832']);
+    expect(nisMatchKeys('')).toEqual([]);
+    expect(nisMatchKeys(null)).toEqual([]);
+  });
+});
+
+describe('matchMuridLocal', () => {
+  const lokal = [
+    { id: 1, nis: '10127', central_id: null, nama: 'Lama' },
+    { id: 2, nis: '137920731', central_id: null, nama: 'Nol Hilang' },
+    { id: 3, nis: '0125774157/10128', central_id: null, nama: 'Format Lama' },
+    { id: 4, nis: '999', central_id: 44, nama: 'Sudah Tertaut' },
+  ];
+
+  test('central_id menang', () => {
+    const { row } = matchMuridLocal(lokal, { centralId: 44, nis: 'lain', nisn: null });
+    expect(row?.id).toBe(4);
+  });
+
+  test('NIS persis', () => {
+    const { row } = matchMuridLocal(lokal, { centralId: 50, nis: '10127', nisn: null });
+    expect(row?.id).toBe(1);
+  });
+
+  test('NISN nol depan hilang di lokal', () => {
+    const { row } = matchMuridLocal(lokal, { centralId: 51, nis: null, nisn: '0137920731' });
+    expect(row?.id).toBe(2);
+  });
+
+  test('format lama NISN/NIS-lokal', () => {
+    const { row } = matchMuridLocal(lokal, { centralId: 52, nis: null, nisn: '0125774157' });
+    expect(row?.id).toBe(3);
+  });
+
+  test('tidak dikenal -> null, bukan tebakan', () => {
+    const { row, ambiguous } = matchMuridLocal(lokal, { centralId: 53, nis: '555', nisn: null });
+    expect(row).toBeNull();
+    expect(ambiguous).toEqual([]);
+  });
+
+  test('ambigu dilaporkan, tidak dipilih salah satu', () => {
+    const ganda = [
+      { id: 5, nis: '0123', central_id: null },
+      { id: 6, nis: '123', central_id: null },
+    ];
+    const { row, ambiguous } = matchMuridLocal(ganda, { centralId: 54, nis: '0123', nisn: null });
+    // NIS persis '0123' tepat satu, jadi itu yang menang.
+    expect(row?.id).toBe(5);
+    expect(ambiguous).toEqual([]);
+
+    const ganda2 = [
+      { id: 7, nis: '123', central_id: null },
+      { id: 8, nis: '0123/9', central_id: null },
+    ];
+    const hasil = matchMuridLocal(ganda2, { centralId: 55, nis: '0123', nisn: null });
+    expect(hasil.row).toBeNull();
+    expect(hasil.ambiguous.map((r) => r.id).sort()).toEqual([7, 8]);
+  });
+});
+
+describe('peranStafDariRoles', () => {
+  test('admin/superadmin -> ADMIN, guru -> GURU', () => {
+    expect(peranStafDariRoles(['superadmin', 'guru'])).toBe('ADMIN');
+    expect(peranStafDariRoles(['admin'])).toBe('ADMIN');
+    expect(peranStafDariRoles(['guru'])).toBe('GURU');
+    expect(peranStafDariRoles(['murid'])).toBeNull();
+    expect(peranStafDariRoles(['app_admin'])).toBeNull();
+    expect(peranStafDariRoles([])).toBeNull();
+  });
+});
+
+describe('directoryConfig', () => {
+  test('tanpa secret belum terkonfigurasi', () => {
+    expect(syncConfigured({})).toBe(false);
+    expect(syncConfigured({ GEZYLOGIN_CLIENT_SECRET: '' })).toBe(false);
+    expect(syncConfigured({ GEZYLOGIN_CLIENT_SECRET: 'rahasia-uji' })).toBe(true);
+  });
+
+  test('bawaan mengikuti SSO, secret tidak punya bawaan', () => {
+    const cfg = directoryConfig({});
+    expect(cfg.baseUrl).toBe('https://sso.pakgun.web.id');
+    expect(cfg.clientId).toBe('muse-piket');
+    expect(cfg.clientSecret).toBe('');
+  });
+});

@@ -1,0 +1,1143 @@
+// Sinkronisasi data master GezyLogin -> GezyPiket (1.2.0).
+//
+// Pola mengikuti GezyTeach directory-sync yang sudah jalan: minta token
+// client_credentials (scope directory:read) ke GezyLogin, tarik data
+// master lewat Directory API, upsert lokal. SATU ARAH pusat -> lokal;
+// tidak ada tulisan apa pun ke GezyLogin.
+//
+// Directory API tidak punya daftar semua pengguna, jadi sumbernya:
+//   guru/staf : /teachers (penugasan) + wali kelas di /classes +
+//               guru wali di /mentor-assignments, profil per orang
+//               lewat /users/:sub
+//   murid     : /student-enrollments periode aktif + daftar siswa per
+//               kelas + profil per murid (jenis kelamin, NIS/NISN,
+//               orang tua)
+//   ortu      : parents[] di profil murid, lalu profil ortu per orang
+// Guru yang tidak punya penugasan, bukan wali kelas, dan bukan guru
+// wali tidak terlihat dari Directory API — baris lokalnya dibiarkan dan
+// dilaporkan sebagai catatan, tidak dinonaktifkan.
+//
+// Yang TIDAK PERNAH disentuh sync (data kerja): jadwal, jadwal_piket,
+// kartu_qr, sesi_absensi, kehadiran, laporan_harian, pengaturan
+// (kecuali kunci sync_periode_aktif milik sync sendiri), kata sandi
+// lokal pengguna lama. Murid yang hilang dari pusat dinonaktifkan,
+// TIDAK dihapus — riwayat kehadiran + kartu QR tetap utuh. Admin
+// lokal murni (tidak ada di pusat) tidak dinonaktifkan/dihapus.
+//
+// Simulasi (dry-run) memakai jalur keputusan yang sama persis dengan
+// terapkan, hanya tanpa menulis data master (baris riwayat sync_runs
+// tetap dicatat). Sync berjalan di latar belakang: menarik profil
+// ~800 murid bisa lama, request HTTP tidak boleh menggantung.
+
+import { randomBytes } from 'node:crypto';
+import { q, q1, type Row } from './db';
+import { hashPassword, logAktivitas } from './auth';
+import { ssoConfig, type PeranLokal } from './sso';
+
+// ---------------------------------------------------------------------------
+// Konfigurasi
+// ---------------------------------------------------------------------------
+
+export interface DirectoryConfig {
+  baseUrl: string;
+  clientId: string;
+  clientSecret: string;
+  fetchTimeoutMs: number;
+}
+
+export function directoryConfig(
+  env: Record<string, string | undefined> = process.env,
+): DirectoryConfig {
+  const sso = ssoConfig(env);
+  return {
+    baseUrl: sso.baseUrl,
+    clientId: sso.clientId,
+    // Secret TIDAK PERNAH punya bawaan dan tidak pernah dicatat di log.
+    // Dibuat di Panel Admin GezyLogin -> Klien Aplikasi -> GezyPiket:
+    // jadikan klien confidential, buat client_secret, salin ke .env
+    // GezyPiket sebagai GEZYLOGIN_CLIENT_SECRET, lalu restart.
+    // PENTING urutan: deploy GezyPiket 1.2.0 dulu (callback SSO
+    // mengirim secret ini saat tukar code bila terisi), baru jadikan
+    // klien confidential — klien confidential wajib secret di grant
+    // authorization_code, jadi membaliknya akan memutus login SSO.
+    clientSecret: env.GEZYLOGIN_CLIENT_SECRET ?? '',
+    fetchTimeoutMs:
+      Number(env.GEZYLOGIN_FETCH_TIMEOUT_MS) > 0
+        ? Number(env.GEZYLOGIN_FETCH_TIMEOUT_MS)
+        : 15_000,
+  };
+}
+
+export function syncConfigured(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return directoryConfig(env).clientSecret.length > 0;
+}
+
+export class SyncError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SyncError';
+  }
+}
+
+type FetchFn = typeof fetch;
+
+function isTimeoutError(e: unknown): boolean {
+  return e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError');
+}
+
+async function requestToken(cfg: DirectoryConfig, fetchFn: FetchFn): Promise<string> {
+  if (!cfg.clientSecret) {
+    throw new SyncError(
+      'Sinkronisasi belum dikonfigurasi: GEZYLOGIN_CLIENT_SECRET kosong. ' +
+        'Di Panel Admin GezyLogin -> Klien Aplikasi -> GezyPiket, jadikan klien confidential ' +
+        'dan buat client_secret, salin ke .env GezyPiket, lalu restart layanan muse-piket.',
+    );
+  }
+  let res: Response;
+  try {
+    res = await fetchFn(`${cfg.baseUrl}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        grant_type: 'client_credentials',
+        client_id: cfg.clientId,
+        client_secret: cfg.clientSecret,
+        scope: 'directory:read',
+      }),
+      signal: AbortSignal.timeout(cfg.fetchTimeoutMs),
+    });
+  } catch (e) {
+    throw new SyncError(
+      isTimeoutError(e)
+        ? `GezyLogin tidak menjawab dalam ${Math.round(cfg.fetchTimeoutMs / 1000)} detik saat meminta token Directory. Coba lagi sebentar lagi.`
+        : 'GezyLogin tidak bisa dihubungi. Periksa koneksi dan GEZYLOGIN_BASE_URL, lalu coba lagi.',
+    );
+  }
+  const body: any = await res.json().catch(() => null);
+  if (!res.ok || !body?.access_token) {
+    throw new SyncError(
+      'GezyLogin menolak kredensial Directory (client_id/secret tidak cocok atau klien bukan confidential). ' +
+        'Periksa GEZYLOGIN_CLIENT_SECRET dan jenis klien GezyPiket di Panel Admin GezyLogin.',
+    );
+  }
+  return String(body.access_token);
+}
+
+async function directoryGet(
+  cfg: DirectoryConfig,
+  token: string,
+  path: string,
+  fetchFn: FetchFn,
+): Promise<any> {
+  let res: Response;
+  try {
+    res = await fetchFn(`${cfg.baseUrl}${path}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(cfg.fetchTimeoutMs),
+    });
+  } catch (e) {
+    throw new SyncError(
+      isTimeoutError(e)
+        ? `Directory API tidak menjawab dalam ${Math.round(cfg.fetchTimeoutMs / 1000)} detik untuk ${path}.`
+        : `Directory API tidak bisa dihubungi untuk ${path}.`,
+    );
+  }
+  const body: any = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new SyncError(`Directory API menolak ${path}: ${res.status} ${body?.error ?? ''}`.trim());
+  }
+  return body;
+}
+
+/** Jalankan fn per item dengan batas konkurensi, urutan hasil dipertahankan. */
+async function mapPool<T, R>(items: T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.max(1, Math.min(concurrency, items.length)) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i] as T);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+// ---------------------------------------------------------------------------
+// Pemetaan murni (diuji unit di tests/sync.test.ts)
+// ---------------------------------------------------------------------------
+
+const ROMAWI: Record<string, number> = {
+  I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9,
+  X: 10, XI: 11, XII: 12,
+};
+
+/**
+ * Normalisasi nama/kode kelas lokal ke kode kanonis pusat "7.1".
+ * Mengenali "7.1", "7-1", "7/1", "7.01", "VII-1", "VII.1",
+ * "Kelas 7.1", "KELAS VII-1". Selain itu null (tidak ditebak).
+ */
+export function normalizeClassCode(nama: string | null | undefined): string | null {
+  const s = String(nama ?? '').trim().toUpperCase().replace(/^KELAS\s+/, '');
+  const m = s.match(/^(\d{1,2}|[IVX]{1,4})[.\-/ ](\d{1,2})$/);
+  if (!m) return null;
+  const tingkat = /^\d+$/.test(m[1]) ? Number(m[1]) : ROMAWI[m[1]];
+  const rombel = Number(m[2]);
+  if (!tingkat || !rombel) return null;
+  return `${tingkat}.${rombel}`;
+}
+
+/** Peran lokal staf dari peran pusat; null bila bukan guru/admin. */
+export function peranStafDariRoles(roles: string[]): PeranLokal | null {
+  if (roles.includes('admin') || roles.includes('superadmin')) return 'ADMIN';
+  if (roles.includes('guru')) return 'GURU';
+  return null;
+}
+
+/**
+ * Bentuk-bentuk NIS yang dianggap sama untuk pencocokan murid lama:
+ * persis, tanpa nol depan, dan awalan format lama "NIS/NIS-lokal".
+ * Mengembalikan daftar kunci yang boleh dicocokkan ke murid.nis lokal.
+ */
+export function nisMatchKeys(nis: string | null | undefined): string[] {
+  const v = String(nis ?? '').trim();
+  if (!v) return [];
+  const keys = new Set<string>([v]);
+  if (/^\d+$/.test(v)) {
+    const stripped = v.replace(/^0+/, '');
+    if (stripped) keys.add(stripped);
+  }
+  return [...keys];
+}
+
+export interface MuridLokalRingkas {
+  id: number;
+  nis: string;
+  central_id: number | null;
+  [key: string]: any;
+}
+
+/**
+ * Cocokkan murid pusat ke baris lokal: central_id dulu, lalu NIS,
+ * lalu NISN, lalu varian nol-depan/awalan "NIS/..." (pola Teach —
+ * NISN nol depan hilang bekas tersimpan sebagai angka, dan format
+ * lama "NISN/NIS-lokal"). Ambigu (>1 kandidat belum tertaut) tidak
+ * ditebak: dikembalikan sebagai ambiguous supaya dilaporkan gagal.
+ */
+export function matchMuridLocal<T extends MuridLokalRingkas>(
+  lokal: T[],
+  pusat: { centralId: number; nis: string | null; nisn: string | null },
+): { row: T | null; ambiguous: T[] } {
+  const byCentral = lokal.find((r) => r.central_id === pusat.centralId);
+  if (byCentral) return { row: byCentral, ambiguous: [] };
+  for (const kunci of [pusat.nis, pusat.nisn]) {
+    if (!kunci) continue;
+    const exact = lokal.filter((r) => r.nis === kunci);
+    if (exact.length === 1) return { row: exact[0], ambiguous: [] };
+    if (exact.length > 1) return { row: null, ambiguous: exact };
+  }
+  for (const kunci of [pusat.nis, pusat.nisn]) {
+    if (!kunci || !/^[\w-]+$/.test(kunci)) continue;
+    const keys = nisMatchKeys(kunci);
+    const candidates = lokal.filter(
+      (r) =>
+        r.central_id === null &&
+        (keys.includes(r.nis) || r.nis.startsWith(`${kunci}/`)),
+    );
+    if (candidates.length === 1) return { row: candidates[0], ambiguous: [] };
+    if (candidates.length > 1) return { row: null, ambiguous: candidates };
+  }
+  return { row: null, ambiguous: [] };
+}
+
+// ---------------------------------------------------------------------------
+// Bentuk data Directory + laporan
+// ---------------------------------------------------------------------------
+
+export interface DirectoryPeriod {
+  id: number;
+  academic_year: string;
+  semester: string;
+  starts_on?: string | null;
+  ends_on?: string | null;
+}
+
+export interface DirectoryClass {
+  id: number;
+  period_id: number;
+  code: string;
+  name: string;
+  status?: string;
+  wali?: { sub: string; name: string; username: string } | null;
+}
+
+export interface DirectoryProfile {
+  sub: string;
+  name: string;
+  username: string;
+  roles: string[];
+  status?: string;
+  jenis_kelamin?: string | null;
+  identities?: { type: string; value: string }[];
+  parents?: { sub: string; name: string; username: string; relation: string | null }[];
+  children?: { sub: string; name: string; username: string; relation: string | null }[];
+}
+
+export type EntityCounts = { dibuat: number; diperbarui: number; dilewati: number; gagal: number };
+export type SyncCounts = Record<string, EntityCounts>;
+export interface SyncErrorEntry { entitas: string; kunci: string; pesan: string }
+export interface SyncReport {
+  mode: 'simulasi' | 'terapkan';
+  status: 'selesai' | 'gagal';
+  counts: SyncCounts;
+  errors: SyncErrorEntry[];
+  catatan: string[];
+  runId: number | null;
+}
+
+export const SYNC_GROUPS = ['periode', 'kelas', 'guru', 'murid', 'ortu', 'relasi'] as const;
+
+function emptyCounts(): SyncCounts {
+  const c: SyncCounts = {};
+  for (const g of SYNC_GROUPS) c[g] = { dibuat: 0, diperbarui: 0, dilewati: 0, gagal: 0 };
+  return c;
+}
+
+function bump(counts: SyncCounts, entitas: string, field: keyof EntityCounts) {
+  counts[entitas] ??= { dibuat: 0, diperbarui: 0, dilewati: 0, gagal: 0 };
+  counts[entitas][field] += 1;
+}
+
+// ---------------------------------------------------------------------------
+// Konteks penerapan: snapshot lokal + penulisan baris-per-baris.
+// Simulasi memakai keputusan yang sama; id baris baru virtual negatif.
+// ---------------------------------------------------------------------------
+
+interface Ctx {
+  write: boolean;
+  counts: SyncCounts;
+  errors: SyncErrorEntry[];
+  catatan: string[];
+  users: Row[];
+  kelas: Row[];
+  murid: Row[];
+  relasi: Row[];
+  matchedUserIds: Set<number>;
+  matchedMuridIds: Set<number>;
+  matchedKelasIds: Set<number>;
+  virtualId: number;
+  passwordHash: string | null;
+}
+
+async function insertRow(ctx: Ctx, sql: string, params: any[]): Promise<number> {
+  if (!ctx.write) return ctx.virtualId--;
+  const r: any = await q(sql, params);
+  return Number(r.insertId);
+}
+
+async function updateRow(ctx: Ctx, sql: string, params: any[]): Promise<void> {
+  if (ctx.write) await q(sql, params);
+}
+
+async function hashSandiAcak(ctx: Ctx): Promise<string> {
+  // Satu hash per jalan sync untuk semua akun baru: kata sandinya acak
+  // 32 byte dan tidak pernah ditampilkan — akun masuk lewat SSO, sandi
+  // lokalnya memang tidak untuk dipakai. Meng-hash argon2 per akun
+  // (~800 murid) hanya memperlama sync tanpa menambah keamanan.
+  if (!ctx.passwordHash) {
+    ctx.passwordHash = await hashPassword(`sso-sync:${randomBytes(32).toString('hex')}`);
+  }
+  return ctx.passwordHash;
+}
+
+function identityValue(p: DirectoryProfile, type: string): string | null {
+  const v = p.identities?.find((i) => i.type === type)?.value;
+  return v ? String(v).trim() || null : null;
+}
+
+async function revokeSessions(ctx: Ctx, userId: number) {
+  if (ctx.write && userId > 0) await q('DELETE FROM sessions WHERE user_id = ?', [userId]);
+}
+
+/**
+ * Upsert satu pengguna lokal dari profil pusat. Mengembalikan baris
+ * lokal (snapshot) atau null bila dilewati/gagal (sudah dicatat).
+ * peranTarget menentukan peran lokal yang wajib; baris lokal ber-peran
+ * lain dengan username/sub sama adalah konflik, tidak diambil alih.
+ */
+async function upsertUser(
+  ctx: Ctx,
+  grup: string,
+  profile: DirectoryProfile,
+  peranTarget: PeranLokal,
+): Promise<Row | null> {
+  const sub = String(profile.sub);
+  const aktifPusat = profile.status !== 'nonaktif';
+  let row =
+    ctx.users.find((u) => u.gezylogin_sub === sub) ??
+    ctx.users.find((u) => u.username === profile.username) ??
+    null;
+
+  if (row && row.gezylogin_sub && row.gezylogin_sub !== sub) {
+    ctx.errors.push({
+      entitas: grup, kunci: profile.username,
+      pesan: `Username ${profile.username} di GezyPiket sudah tertaut ke akun GezyLogin lain (${row.nama}). Tidak diubah — betulkan dulu tautannya di Admin > Tautan SSO.`,
+    });
+    bump(ctx.counts, grup, 'gagal');
+    return null;
+  }
+  if (row && row.peran !== peranTarget) {
+    ctx.errors.push({
+      entitas: grup, kunci: profile.username,
+      pesan: `Username ${profile.username} di GezyPiket berperan ${row.peran}, sedangkan di pusat berperan ${profile.roles.join(', ') || '—'}. Tidak diambil alih — betulkan peran di salah satu sisi.`,
+    });
+    bump(ctx.counts, grup, 'gagal');
+    return null;
+  }
+
+  if (!row) {
+    if (!aktifPusat) {
+      // Akun nonaktif di pusat yang belum ada lokal: jangan dibuat.
+      bump(ctx.counts, grup, 'dilewati');
+      return null;
+    }
+    const id = await insertRow(
+      ctx,
+      'INSERT INTO users (username, password_hash, nama, peran, aktif, harus_ganti_sandi, gezylogin_sub) VALUES (?, ?, ?, ?, 1, 0, ?)',
+      [profile.username, ctx.write ? await hashSandiAcak(ctx) : 'simulasi', profile.name, peranTarget, sub],
+    );
+    row = {
+      id, username: profile.username, nama: profile.name, peran: peranTarget,
+      aktif: 1, harus_ganti_sandi: 0, gezylogin_sub: sub,
+    };
+    ctx.users.push(row);
+    ctx.matchedUserIds.add(id);
+    bump(ctx.counts, grup, 'dibuat');
+    return row;
+  }
+
+  ctx.matchedUserIds.add(row.id);
+  const aktifBaru = aktifPusat ? 1 : 0;
+  // Username pusat bisa berubah; ikuti bila tidak dipakai orang lain.
+  let usernameBaru = row.username;
+  if (row.username !== profile.username) {
+    const pemilik = ctx.users.find((u) => u.username === profile.username && u.id !== row!.id);
+    if (pemilik) {
+      ctx.errors.push({
+        entitas: grup, kunci: profile.username,
+        pesan: `Username pusat ${profile.username} sudah dipakai pengguna GezyPiket lain (${pemilik.nama}). Username lokal dipertahankan ${row.username}.`,
+      });
+      bump(ctx.counts, grup, 'gagal');
+    } else {
+      usernameBaru = profile.username;
+    }
+  }
+  const berubah =
+    row.nama !== profile.name ||
+    row.aktif !== aktifBaru ||
+    row.gezylogin_sub !== sub ||
+    row.username !== usernameBaru;
+  if (!berubah) {
+    bump(ctx.counts, grup, 'dilewati');
+    return row;
+  }
+  await updateRow(
+    ctx,
+    'UPDATE users SET nama = ?, aktif = ?, gezylogin_sub = ?, username = ? WHERE id = ?',
+    [profile.name, aktifBaru, sub, usernameBaru, row.id],
+  );
+  const wasAktif = row.aktif;
+  row.nama = profile.name;
+  row.aktif = aktifBaru;
+  row.gezylogin_sub = sub;
+  row.username = usernameBaru;
+  if (wasAktif && !aktifBaru) await revokeSessions(ctx, row.id);
+  bump(ctx.counts, grup, 'diperbarui');
+  return row;
+}
+
+async function fetchProfiles(
+  cfg: DirectoryConfig,
+  token: string,
+  fetchFn: FetchFn,
+  subs: string[],
+  grup: string,
+  errors: SyncErrorEntry[],
+  fallback: Map<string, DirectoryProfile>,
+): Promise<Map<string, DirectoryProfile>> {
+  const hasil = new Map<string, DirectoryProfile>();
+  const rows = await mapPool(subs, 10, async (sub) => {
+    try {
+      const res = await directoryGet(cfg, token, `/api/directory/users/${sub}`, fetchFn);
+      return { sub, profile: res.user as DirectoryProfile, ok: true };
+    } catch (e) {
+      errors.push({
+        entitas: grup, kunci: fallback.get(sub)?.username ?? sub,
+        pesan: `Profil ${fallback.get(sub)?.name ?? sub} tidak bisa diambil dari Directory (${e instanceof Error ? e.message : 'gagal'}). Data daftar dipakai apa adanya; status/peran mungkin belum mutakhir.`,
+      });
+      const fb = fallback.get(sub);
+      return { sub, profile: fb ?? null, ok: false };
+    }
+  });
+  for (const r of rows) if (r.profile) hasil.set(r.sub, r.profile);
+  return hasil;
+}
+
+// ---------------------------------------------------------------------------
+// Menjalankan sync
+// ---------------------------------------------------------------------------
+
+export interface RunSyncOpts {
+  mode: 'simulasi' | 'terapkan';
+  triggeredBy: { id: number; nama: string } | null;
+  fetchFn?: FetchFn;
+  env?: Record<string, string | undefined>;
+}
+
+const STALE_RUN_MS = 15 * 60 * 1000;
+
+export async function failStaleRuns(now = Date.now()): Promise<number> {
+  const stale = await q<Row>(
+    "SELECT id, started_at FROM sync_runs WHERE status = 'berjalan'",
+  );
+  let n = 0;
+  for (const run of stale) {
+    if (new Date(run.started_at).getTime() < now - STALE_RUN_MS) {
+      await q(
+        "UPDATE sync_runs SET status = 'gagal', finished_at = NOW(), errors = ? WHERE id = ?",
+        [JSON.stringify([{ entitas: 'sync', kunci: String(run.id), pesan: 'Sinkronisasi macet (tidak selesai dalam 15 menit, kemungkinan aplikasi restart di tengah jalan) dan ditandai gagal. Data yang sudah tertulis sebelum macet tetap ada; jalankan sinkronisasi lagi untuk melengkapinya.' }]), run.id],
+      );
+      n++;
+    }
+  }
+  return n;
+}
+
+export async function getRunningRun(): Promise<Row | null> {
+  return q1<Row>("SELECT * FROM sync_runs WHERE status = 'berjalan' ORDER BY id DESC LIMIT 1");
+}
+
+export async function listSyncRuns(limit = 10): Promise<Row[]> {
+  const rows = await q<Row>('SELECT * FROM sync_runs ORDER BY id DESC LIMIT ?', [limit]);
+  return rows.map((r) => ({
+    ...r,
+    counts: typeof r.counts === 'string' ? JSON.parse(r.counts) : r.counts,
+    errors: typeof r.errors === 'string' ? JSON.parse(r.errors) : r.errors,
+    catatan: typeof r.catatan === 'string' ? JSON.parse(r.catatan) : r.catatan,
+  }));
+}
+
+let backgroundPromise: Promise<SyncReport> | null = null;
+
+export async function whenSyncDone(): Promise<SyncReport | null> {
+  return backgroundPromise ? backgroundPromise.catch(() => null) : null;
+}
+
+/** Mulai sync di latar belakang; langsung kembali dengan runId. */
+export async function startSync(
+  opts: RunSyncOpts,
+): Promise<{ started: boolean; runId: number | null }> {
+  await failStaleRuns();
+  const running = await getRunningRun();
+  if (running || backgroundPromise) {
+    return { started: false, runId: running?.id ?? null };
+  }
+  const r: any = await q(
+    "INSERT INTO sync_runs (mode, status, started_by) VALUES (?, 'berjalan', ?)",
+    [opts.mode, opts.triggeredBy?.id ?? null],
+  );
+  const runId = Number(r.insertId);
+  const promise = executeSync(opts, runId);
+  backgroundPromise = promise;
+  promise
+    .catch(async (e) => {
+      try {
+        await q(
+          "UPDATE sync_runs SET status = 'gagal', finished_at = NOW(), errors = ? WHERE id = ?",
+          [JSON.stringify([{ entitas: 'sync', kunci: String(runId), pesan: `Sinkronisasi latar belakang gagal: ${e instanceof Error ? e.message : 'kesalahan tidak dikenal'}.` }]), runId],
+        );
+      } catch { /* run macet akan ditandai failStaleRuns */ }
+    })
+    .finally(() => {
+      if (backgroundPromise === promise) backgroundPromise = null;
+    });
+  return { started: true, runId };
+}
+
+/** Jalankan sync dan tunggu selesai (dipakai tes + simulasi sinkron bila perlu). */
+export async function runSync(opts: RunSyncOpts): Promise<SyncReport> {
+  const r: any = await q(
+    "INSERT INTO sync_runs (mode, status, started_by) VALUES (?, 'berjalan', ?)",
+    [opts.mode, opts.triggeredBy?.id ?? null],
+  );
+  return executeSync(opts, Number(r.insertId));
+}
+
+async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport> {
+  const cfg = directoryConfig(opts.env);
+  const fetchFn = opts.fetchFn ?? fetch;
+  const write = opts.mode === 'terapkan';
+  const counts = emptyCounts();
+  const errors: SyncErrorEntry[] = [];
+  const catatan: string[] = [];
+
+  const finish = async (status: 'selesai' | 'gagal'): Promise<SyncReport> => {
+    await q(
+      'UPDATE sync_runs SET status = ?, counts = ?, errors = ?, catatan = ?, finished_at = NOW() WHERE id = ?',
+      [status, JSON.stringify(counts), JSON.stringify(errors.slice(0, 500)), JSON.stringify(catatan), runId],
+    );
+    if (opts.triggeredBy) {
+      await logAktivitas(opts.triggeredBy.id, `sinkronisasi_${opts.mode}`, 'sync_runs', runId, null, {
+        status, counts,
+      });
+    }
+    return { mode: opts.mode, status, counts, errors, catatan, runId };
+  };
+
+  try {
+    const token = await requestToken(cfg, fetchFn);
+
+    const { period } = await directoryGet(cfg, token, '/api/directory/periods/active', fetchFn);
+    if (!period) {
+      errors.push({
+        entitas: 'periode', kunci: '-',
+        pesan: 'Tidak ada periode aktif di GezyLogin — isi dulu Data Master di Panel Admin GezyLogin.',
+      });
+      return finish('gagal');
+    }
+    const periode = period as DirectoryPeriod;
+    const semesterLabel = `${periode.semester} ${periode.academic_year}`;
+
+    const [{ classes: dirClasses }, { teachers: dirTeachers }, { mentors: dirMentors }, { enrollments }] =
+      await Promise.all([
+        directoryGet(cfg, token, `/api/directory/classes?period_id=${periode.id}`, fetchFn),
+        directoryGet(cfg, token, `/api/directory/teachers?period_id=${periode.id}`, fetchFn),
+        directoryGet(cfg, token, `/api/directory/mentor-assignments?period_id=${periode.id}`, fetchFn),
+        directoryGet(cfg, token, `/api/directory/student-enrollments?period_id=${periode.id}`, fetchFn),
+      ]);
+
+    // --- Kumpulkan sub staf: penugasan + wali kelas + guru wali ---
+    const staffFallback = new Map<string, DirectoryProfile>();
+    for (const t of dirTeachers as any[]) {
+      if (!staffFallback.has(String(t.sub))) {
+        staffFallback.set(String(t.sub), {
+          sub: String(t.sub), name: t.name, username: t.username, roles: ['guru'],
+          identities: t.nip ? [{ type: 'NIP', value: t.nip }] : [],
+        });
+      }
+    }
+    for (const c of dirClasses as DirectoryClass[]) {
+      if (c.wali && !staffFallback.has(String(c.wali.sub))) {
+        staffFallback.set(String(c.wali.sub), {
+          sub: String(c.wali.sub), name: c.wali.name, username: c.wali.username, roles: ['guru'],
+        });
+      }
+    }
+    for (const m of dirMentors as any[]) {
+      const sub = String(m.mentor_user_id);
+      if (!staffFallback.has(sub)) {
+        staffFallback.set(sub, { sub, name: m.mentor_nama ?? sub, username: sub, roles: ['guru'] });
+      }
+    }
+    const staffProfiles = await fetchProfiles(
+      cfg, token, fetchFn, [...staffFallback.keys()], 'guru', errors, staffFallback,
+    );
+
+    // --- Murid: enrolmen aktif menentukan siapa + kelasnya ---
+    const activeEnrollments = (enrollments as any[]).filter((e) => !e.left_at);
+    const closedEnrollments = (enrollments as any[]).filter((e) => e.left_at);
+    const enrollmentByStudent = new Map<number, any>();
+    for (const e of activeEnrollments) {
+      const sid = Number(e.student_user_id);
+      if (enrollmentByStudent.has(sid)) {
+        errors.push({
+          entitas: 'murid', kunci: String(sid),
+          pesan: `Murid pusat ${e.student_nama ?? sid} punya lebih dari satu enrolmen aktif pada periode ini; yang pertama dipakai. Betulkan enrolmennya di GezyLogin.`,
+        });
+        continue;
+      }
+      enrollmentByStudent.set(sid, e);
+    }
+    // Daftar siswa per kelas: nama + NIS cadangan bila profil gagal.
+    const classStudentLists = await mapPool(dirClasses as DirectoryClass[], 8, async (c) => {
+      try {
+        const { students } = await directoryGet(cfg, token, `/api/directory/classes/${c.id}/students`, fetchFn);
+        return students as any[];
+      } catch (e) {
+        errors.push({
+          entitas: 'murid', kunci: c.code,
+          pesan: `Daftar siswa kelas ${c.name} tidak bisa diambil dari Directory (${e instanceof Error ? e.message : 'gagal'}). Profil enrolmen tetap dipakai.`,
+        });
+        return [] as any[];
+      }
+    });
+    const studentFallback = new Map<string, DirectoryProfile>();
+    for (const rows of classStudentLists) {
+      for (const s of rows) {
+        if (!studentFallback.has(String(s.sub))) {
+          studentFallback.set(String(s.sub), {
+            sub: String(s.sub), name: s.name, username: s.username, roles: ['murid'],
+            identities: s.nis ? [{ type: 'NIS', value: s.nis }] : [],
+          });
+        }
+      }
+    }
+    for (const e of activeEnrollments) {
+      const sub = String(e.student_user_id);
+      if (!studentFallback.has(sub)) {
+        studentFallback.set(sub, {
+          sub, name: e.student_nama ?? sub, username: sub, roles: ['murid'],
+        });
+      }
+    }
+    const studentSubs = [...enrollmentByStudent.keys()].map(String);
+    const studentProfiles = await fetchProfiles(
+      cfg, token, fetchFn, studentSubs, 'murid', errors, studentFallback,
+    );
+    const profileOkStudents = new Set<string>();
+    // fetchProfiles mencatat error sendiri; profil yang sama persis
+    // dengan fallback berarti pengambilan gagal (relasi tidak dipangkas).
+    for (const sub of studentSubs) {
+      const p = studentProfiles.get(sub);
+      if (p && p !== studentFallback.get(sub)) profileOkStudents.add(sub);
+    }
+
+    // --- Ortu dari parents[] profil murid ---
+    const ortuFallback = new Map<string, DirectoryProfile>();
+    const relasiPusat: { ortuSub: string; muridSub: string; hubungan: string }[] = [];
+    for (const sub of studentSubs) {
+      const p = studentProfiles.get(sub);
+      for (const parent of p?.parents ?? []) {
+        if (!ortuFallback.has(String(parent.sub))) {
+          ortuFallback.set(String(parent.sub), {
+            sub: String(parent.sub), name: parent.name, username: parent.username, roles: ['ortu'],
+          });
+        }
+        relasiPusat.push({
+          ortuSub: String(parent.sub), muridSub: sub,
+          hubungan: parent.relation || 'Wali',
+        });
+      }
+    }
+    const ortuProfiles = await fetchProfiles(
+      cfg, token, fetchFn, [...ortuFallback.keys()], 'ortu', errors, ortuFallback,
+    );
+
+    // --- Snapshot lokal ---
+    const ctx: Ctx = {
+      write, counts, errors, catatan,
+      users: await q<Row>('SELECT * FROM users'),
+      kelas: await q<Row>('SELECT * FROM kelas'),
+      murid: await q<Row>('SELECT * FROM murid'),
+      relasi: await q<Row>('SELECT * FROM ortu_murid'),
+      matchedUserIds: new Set(), matchedMuridIds: new Set(), matchedKelasIds: new Set(),
+      virtualId: -1, passwordHash: null,
+    };
+
+    // 1) Periode aktif -> kunci pengaturan milik sync.
+    const periodeKey = JSON.stringify({
+      id: periode.id, academic_year: periode.academic_year, semester: periode.semester,
+    });
+    const periodeLama = await q1<Row>(
+      "SELECT nilai FROM pengaturan WHERE kunci = 'sync_periode_aktif'",
+    );
+    if (periodeLama?.nilai === periodeKey) {
+      bump(counts, 'periode', 'dilewati');
+    } else {
+      if (write) {
+        await q(
+          "INSERT INTO pengaturan (kunci, nilai) VALUES ('sync_periode_aktif', ?) ON DUPLICATE KEY UPDATE nilai = VALUES(nilai)",
+          [periodeKey],
+        );
+      }
+      bump(counts, 'periode', periodeLama ? 'diperbarui' : 'dibuat');
+    }
+
+    // 2) Guru/staf.
+    const staffLocalBySub = new Map<string, Row>();
+    for (const [sub, profile] of staffProfiles) {
+      if (profile.username === sub) {
+        // Hanya dikenal sebagai guru wali dan profilnya gagal diambil:
+        // username aslinya tidak diketahui, jangan buat akun username=id.
+        bump(counts, 'guru', 'gagal');
+        continue;
+      }
+      const peran = peranStafDariRoles(profile.roles ?? []);
+      if (!peran) {
+        bump(counts, 'guru', 'dilewati');
+        catatan.push(`Pengguna pusat ${profile.name} (${profile.username}) tidak berperan guru/admin, dilewati.`);
+        continue;
+      }
+      try {
+        const row = await upsertUser(ctx, 'guru', profile, peran);
+        if (row) staffLocalBySub.set(sub, row);
+      } catch (e) {
+        errors.push({ entitas: 'guru', kunci: profile.username, pesan: `Gagal menyinkronkan guru ${profile.name}: ${e instanceof Error ? e.message : 'kesalahan database'}.` });
+        bump(counts, 'guru', 'gagal');
+      }
+    }
+
+    // 3) Kelas (+ wali bila ditemukan).
+    const classLocalByCentral = new Map<number, Row>();
+    for (const c of dirClasses as DirectoryClass[]) {
+      try {
+        let row = ctx.kelas.find((k) => k.central_id === c.id) ?? null;
+        if (!row) {
+          const candidates = ctx.kelas.filter(
+            (k) => k.central_id === null && normalizeClassCode(k.nama) === normalizeClassCode(c.code),
+          );
+          const sameYear = candidates.filter((k) => k.tahun_ajaran === periode.academic_year);
+          const pool = sameYear.length ? sameYear : candidates;
+          if (pool.length === 1) row = pool[0];
+          else if (pool.length > 1) {
+            errors.push({
+              entitas: 'kelas', kunci: c.code,
+              pesan: `Ada ${pool.length} kelas lokal yang cocok dengan kode pusat ${c.code} (${pool.map((k) => k.nama).join(', ')}). Tidak ditebak — gabungkan/betulkan dulu kelas lokalnya.`,
+            });
+            bump(counts, 'kelas', 'gagal');
+            continue;
+          }
+        }
+        const waliLocal = c.wali ? staffLocalBySub.get(String(c.wali.sub)) : undefined;
+        if (c.wali && !waliLocal) {
+          catatan.push(`Wali kelas ${c.code} (${c.wali.name}) belum tersinkron sebagai guru; wali lokal dipertahankan.`);
+        }
+        if (!row) {
+          const id = await insertRow(
+            ctx,
+            'INSERT INTO kelas (nama, tahun_ajaran, semester, periode_mulai, periode_selesai, wali_kelas_id, central_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [c.code, periode.academic_year, semesterLabel, periode.starts_on ?? null, periode.ends_on ?? null, waliLocal?.id ?? null, c.id],
+          );
+          row = {
+            id, nama: c.code, tahun_ajaran: periode.academic_year, semester: semesterLabel,
+            periode_mulai: periode.starts_on ?? null, periode_selesai: periode.ends_on ?? null,
+            wali_kelas_id: waliLocal?.id ?? null, central_id: c.id,
+          };
+          ctx.kelas.push(row);
+          bump(counts, 'kelas', 'dibuat');
+        } else {
+          // Nama tampil lokal TIDAK diganti (7-1 tetap 7-1).
+          const waliBaru = waliLocal ? waliLocal.id : row.wali_kelas_id;
+          const berubah =
+            row.central_id !== c.id ||
+            row.tahun_ajaran !== periode.academic_year ||
+            row.semester !== semesterLabel ||
+            row.wali_kelas_id !== waliBaru;
+          if (!berubah) {
+            bump(counts, 'kelas', 'dilewati');
+          } else {
+            await updateRow(
+              ctx,
+              'UPDATE kelas SET central_id = ?, tahun_ajaran = ?, semester = ?, periode_mulai = ?, periode_selesai = ?, wali_kelas_id = ? WHERE id = ?',
+              [c.id, periode.academic_year, semesterLabel, periode.starts_on ?? null, periode.ends_on ?? null, waliBaru, row.id],
+            );
+            row.central_id = c.id;
+            row.tahun_ajaran = periode.academic_year;
+            row.semester = semesterLabel;
+            row.wali_kelas_id = waliBaru;
+            bump(counts, 'kelas', 'diperbarui');
+          }
+        }
+        ctx.matchedKelasIds.add(row.id);
+        classLocalByCentral.set(c.id, row);
+      } catch (e) {
+        errors.push({ entitas: 'kelas', kunci: c.code, pesan: `Gagal menyinkronkan kelas ${c.code}: ${e instanceof Error ? e.message : 'kesalahan database'}.` });
+        bump(counts, 'kelas', 'gagal');
+      }
+    }
+
+    // 4) Murid + akun MURID.
+    const muridLocalBySub = new Map<string, Row>();
+    const activeCentralStudentIds = new Set<number>();
+    for (const [sid, enrollment] of enrollmentByStudent) {
+      const sub = String(sid);
+      activeCentralStudentIds.add(sid);
+      const profile = studentProfiles.get(sub);
+      if (!profile || profile.username === sub) {
+        // Profil gagal dan tidak ada data daftar siswa: NIS/username
+        // asli tidak diketahui, jangan buat baris murid ber-NIS id pusat.
+        if (profile) {
+          errors.push({
+            entitas: 'murid', kunci: sub,
+            pesan: 'Murid dilewati pada sync ini karena profilnya tidak bisa diambil dan tidak ada di daftar siswa kelas.',
+          });
+        }
+        bump(counts, 'murid', 'gagal');
+        continue;
+      }
+      const kelasLocal = classLocalByCentral.get(Number(enrollment.class_id));
+      if (!kelasLocal) {
+        errors.push({
+          entitas: 'murid', kunci: profile.username,
+          pesan: `Murid ${profile.name} dilewati: kelas pusatnya (${enrollment.class_code ?? enrollment.class_id}) gagal tersinkron.`,
+        });
+        bump(counts, 'murid', 'gagal');
+        continue;
+      }
+      try {
+        const nis = identityValue(profile, 'NIS') ?? profile.username;
+        const nisn = identityValue(profile, 'NISN');
+        const { row: existing, ambiguous } = matchMuridLocal(ctx.murid as any[], {
+          centralId: sid, nis, nisn,
+        });
+        if (ambiguous.length) {
+          errors.push({
+            entitas: 'murid', kunci: nis,
+            pesan: `Ada ${ambiguous.length} murid lokal yang mungkin sama dengan ${profile.name} (NIS ${ambiguous.map((r) => r.nis).join(', ')}). Tidak ditebak — bersihkan data gandanya, lalu sync lagi.`,
+          });
+          bump(counts, 'murid', 'gagal');
+          continue;
+        }
+        const aktifPusat = profile.status !== 'nonaktif' ? 1 : 0;
+        const jk = profile.jenis_kelamin === 'L' || profile.jenis_kelamin === 'P'
+          ? profile.jenis_kelamin
+          : (existing?.jenis_kelamin ?? null);
+        let muridRow = existing;
+        let muridDibuat = false;
+        let muridBerubah = false;
+        if (!muridRow) {
+          if (!aktifPusat) {
+            bump(counts, 'murid', 'dilewati');
+            catatan.push(`Murid pusat ${profile.name} (${nis}) nonaktif dan belum ada lokal; tidak dibuat.`);
+            continue;
+          }
+          const id = await insertRow(
+            ctx,
+            'INSERT INTO murid (nis, nama, kelas_id, jenis_kelamin, aktif, central_id) VALUES (?, ?, ?, ?, 1, ?)',
+            [nis, profile.name, kelasLocal.id, jk, sid],
+          );
+          muridRow = {
+            id, nis, nama: profile.name, kelas_id: kelasLocal.id,
+            jenis_kelamin: jk, aktif: 1, user_id: null, central_id: sid,
+          };
+          ctx.murid.push(muridRow);
+          muridDibuat = true;
+        } else {
+          muridBerubah =
+            muridRow.nis !== nis ||
+            muridRow.nama !== profile.name ||
+            muridRow.kelas_id !== kelasLocal.id ||
+            muridRow.jenis_kelamin !== jk ||
+            muridRow.aktif !== aktifPusat ||
+            muridRow.central_id !== sid;
+          if (muridBerubah) {
+            await updateRow(
+              ctx,
+              'UPDATE murid SET nis = ?, nama = ?, kelas_id = ?, jenis_kelamin = ?, aktif = ?, central_id = ? WHERE id = ?',
+              [nis, profile.name, kelasLocal.id, jk, aktifPusat, sid, muridRow.id],
+            );
+            Object.assign(muridRow, {
+              nis, nama: profile.name, kelas_id: kelasLocal.id,
+              jenis_kelamin: jk, aktif: aktifPusat, central_id: sid,
+            });
+          }
+        }
+        ctx.matchedMuridIds.add(muridRow.id);
+        muridLocalBySub.set(sub, muridRow);
+
+        // Akun MURID: cocokkan sub -> murid.user_id -> username.
+        let userRow =
+          ctx.users.find((u) => u.gezylogin_sub === sub) ??
+          (muridRow.user_id ? ctx.users.find((u) => u.id === muridRow.user_id) : undefined) ??
+          ctx.users.find((u) => u.username === profile.username) ??
+          null;
+        let userBerubah = false;
+        if (userRow && userRow.peran !== 'MURID') {
+          errors.push({
+            entitas: 'murid', kunci: profile.username,
+            pesan: `Akun GezyPiket ${userRow.username} berperan ${userRow.peran}, bukan MURID. Akun murid ${profile.name} tidak ditautkan ke sana.`,
+          });
+          bump(counts, 'murid', 'gagal');
+          continue;
+        }
+        if (userRow && userRow.gezylogin_sub && userRow.gezylogin_sub !== sub) {
+          errors.push({
+            entitas: 'murid', kunci: profile.username,
+            pesan: `Akun GezyPiket ${userRow.username} sudah tertaut ke akun GezyLogin lain. Akun murid ${profile.name} tidak diubah.`,
+          });
+          bump(counts, 'murid', 'gagal');
+          continue;
+        }
+        if (!userRow) {
+          const id = await insertRow(
+            ctx,
+            'INSERT INTO users (username, password_hash, nama, peran, aktif, harus_ganti_sandi, gezylogin_sub) VALUES (?, ?, ?, \'MURID\', ?, 0, ?)',
+            [profile.username, ctx.write ? await hashSandiAcak(ctx) : 'simulasi', profile.name, aktifPusat, sub],
+          );
+          userRow = {
+            id, username: profile.username, nama: profile.name, peran: 'MURID',
+            aktif: aktifPusat, harus_ganti_sandi: 0, gezylogin_sub: sub,
+          };
+          ctx.users.push(userRow);
+          userBerubah = true;
+        } else {
+          const usernamePemilik = ctx.users.find(
+            (u) => u.username === profile.username && u.id !== userRow!.id,
+          );
+          const usernameBaru = usernamePemilik ? userRow.username : profile.username;
+          if (usernamePemilik && userRow.username !== profile.username) {
+            errors.push({
+              entitas: 'murid', kunci: profile.username,
+              pesan: `Username pusat ${profile.username} sudah dipakai pengguna GezyPiket lain (${usernamePemilik.nama}). Username akun murid dipertahankan ${userRow.username}.`,
+            });
+          }
+          userBerubah =
+            userRow.nama !== profile.name ||
+            userRow.aktif !== aktifPusat ||
+            userRow.gezylogin_sub !== sub ||
+            userRow.username !== usernameBaru;
+          if (userBerubah) {
+            await updateRow(
+              ctx,
+              'UPDATE users SET nama = ?, aktif = ?, gezylogin_sub = ?, username = ? WHERE id = ?',
+              [profile.name, aktifPusat, sub, usernameBaru, userRow.id],
+            );
+            const wasAktif = userRow.aktif;
+            Object.assign(userRow, {
+              nama: profile.name, aktif: aktifPusat, gezylogin_sub: sub, username: usernameBaru,
+            });
+            if (wasAktif && !aktifPusat) await revokeSessions(ctx, userRow.id);
+          }
+        }
+        ctx.matchedUserIds.add(userRow.id);
+        if (muridRow.user_id !== userRow.id) {
+          await updateRow(ctx, 'UPDATE murid SET user_id = ? WHERE id = ?', [userRow.id, muridRow.id]);
+          muridRow.user_id = userRow.id;
+          userBerubah = true;
+        }
+        if (muridDibuat) bump(counts, 'murid', 'dibuat');
+        else if (muridBerubah || userBerubah) bump(counts, 'murid', 'diperbarui');
+        else bump(counts, 'murid', 'dilewati');
+      } catch (e) {
+        errors.push({ entitas: 'murid', kunci: profile.username, pesan: `Gagal menyinkronkan murid ${profile.name}: ${e instanceof Error ? e.message : 'kesalahan database'}. Kemungkinan NIS/username ganda.` });
+        bump(counts, 'murid', 'gagal');
+      }
+    }
+
+    // Murid enrolmen tertutup pada periode ini: laporkan dilewati
+    // (penonaktifan baris lokalnya di langkah 7).
+    for (const e of closedEnrollments) {
+      if (!activeCentralStudentIds.has(Number(e.student_user_id))) {
+        bump(counts, 'murid', 'dilewati');
+        catatan.push(`Murid pusat ${e.student_nama ?? e.student_user_id} enrolmennya sudah tertutup pada periode aktif; tidak dibuatkan baris baru.`);
+      }
+    }
+
+    // 5) Ortu.
+    const ortuLocalBySub = new Map<string, Row>();
+    for (const [sub, profile] of ortuProfiles) {
+      if (!(profile.roles ?? []).includes('ortu')) {
+        bump(counts, 'ortu', 'dilewati');
+        catatan.push(`Orang tua pusat ${profile.name} (${profile.username}) tidak berperan ortu, dilewati.`);
+        continue;
+      }
+      try {
+        const row = await upsertUser(ctx, 'ortu', profile, 'ORTU');
+        if (row) ortuLocalBySub.set(sub, row);
+      } catch (e) {
+        errors.push({ entitas: 'ortu', kunci: profile.username, pesan: `Gagal menyinkronkan ortu ${profile.name}: ${e instanceof Error ? e.message : 'kesalahan database'}.` });
+        bump(counts, 'ortu', 'gagal');
+      }
+    }
+
+    // 6) Relasi ortu-murid.
+    const relasiPusatKeys = new Set<string>();
+    for (const rel of relasiPusat) {
+      const ortu = ortuLocalBySub.get(rel.ortuSub);
+      const muridRow = muridLocalBySub.get(rel.muridSub);
+      if (!ortu || !muridRow) {
+        bump(counts, 'relasi', 'dilewati');
+        continue;
+      }
+      relasiPusatKeys.add(`${ortu.id}:${muridRow.id}`);
+      const existing = ctx.relasi.find(
+        (r) => r.ortu_user_id === ortu.id && r.murid_id === muridRow.id,
+      );
+      if (!existing) {
+        const id = await insertRow(
+          ctx,
+          'INSERT INTO ortu_murid (ortu_user_id, murid_id, hubungan) VALUES (?, ?, ?)',
+          [ortu.id, muridRow.id, rel.hubungan],
+        );
+        ctx.relasi.push({ id, ortu_user_id: ortu.id, murid_id: muridRow.id, hubungan: rel.hubungan });
+        bump(counts, 'relasi', 'dibuat');
+      } else if (existing.hubungan !== rel.hubungan) {
+        await updateRow(ctx, 'UPDATE ortu_murid SET hubungan = ? WHERE id = ?', [rel.hubungan, existing.id]);
+        existing.hubungan = rel.hubungan;
+        bump(counts, 'relasi', 'diperbarui');
+      } else {
+        bump(counts, 'relasi', 'dilewati');
+      }
+    }
+    // Pangkas relasi basi hanya untuk murid yang profilnya berhasil
+    // dibaca (profil gagal = relasi pusat tidak diketahui, jangan hapus).
+    const muridProfilOkIds = new Set(
+      [...profileOkStudents]
+        .map((sub) => muridLocalBySub.get(sub)?.id)
+        .filter((id): id is number => id !== undefined),
+    );
+    for (const rel of [...ctx.relasi]) {
+      if (!muridProfilOkIds.has(rel.murid_id)) continue;
+      const ortu = ctx.users.find((u) => u.id === rel.ortu_user_id);
+      if (!ortu?.gezylogin_sub) continue; // relasi lokal murni, biarkan
+      if (relasiPusatKeys.has(`${rel.ortu_user_id}:${rel.murid_id}`)) continue;
+      if (write && rel.id > 0) await q('DELETE FROM ortu_murid WHERE id = ?', [rel.id]);
+      ctx.relasi = ctx.relasi.filter((r) => r.id !== rel.id);
+      bump(counts, 'relasi', 'diperbarui');
+      catatan.push(`Relasi ortu ${ortu.nama} ke murid id ${rel.murid_id} dihapus karena sudah tidak ada di pusat.`);
+    }
+
+    // 7) Murid tersinkron yang tidak lagi enrolmen aktif: nonaktifkan,
+    // jangan hapus (riwayat kehadiran + kartu QR utuh).
+    for (const m of ctx.murid) {
+      if (m.central_id === null || activeCentralStudentIds.has(Number(m.central_id))) continue;
+      if (!m.aktif) continue;
+      await updateRow(ctx, 'UPDATE murid SET aktif = 0 WHERE id = ?', [m.id]);
+      m.aktif = 0;
+      const userRow = m.user_id ? ctx.users.find((u) => u.id === m.user_id) : undefined;
+      if (userRow && userRow.aktif) {
+        await updateRow(ctx, 'UPDATE users SET aktif = 0 WHERE id = ?', [userRow.id]);
+        userRow.aktif = 0;
+        await revokeSessions(ctx, userRow.id);
+        ctx.matchedUserIds.add(userRow.id);
+      }
+      ctx.matchedMuridIds.add(m.id);
+      bump(counts, 'murid', 'diperbarui');
+      catatan.push(`Murid ${m.nama} (${m.nis}) dinonaktifkan karena tidak lagi punya enrolmen aktif di pusat. Riwayat kehadiran dan kartu QR tetap tersimpan.`);
+    }
+
+    // 8) Catatan lokal-saja: tidak disentuh sync.
+    const lokalSaja = (label: string, rows: Row[], nama: (r: Row) => string) => {
+      if (!rows.length) return;
+      const contoh = rows.slice(0, 10).map(nama).join(', ');
+      catatan.push(
+        `${label} lokal saja (${rows.length}), tidak diubah sync: ${contoh}${rows.length > 10 ? ', …' : ''}.`,
+      );
+    };
+    lokalSaja(
+      'Pengguna',
+      ctx.users.filter((u) => u.id > 0 && !ctx.matchedUserIds.has(u.id)),
+      (u) => `${u.nama} (${u.username} · ${u.peran})`,
+    );
+    lokalSaja(
+      'Kelas',
+      ctx.kelas.filter((k) => k.id > 0 && !ctx.matchedKelasIds.has(k.id)),
+      (k) => k.nama,
+    );
+    lokalSaja(
+      'Murid',
+      ctx.murid.filter((m) => m.id > 0 && !ctx.matchedMuridIds.has(m.id)),
+      (m) => `${m.nama} (${m.nis})`,
+    );
+
+    return finish('selesai');
+  } catch (e) {
+    errors.push({
+      entitas: 'sync', kunci: '-',
+      pesan: e instanceof Error ? e.message : 'Terjadi kesalahan saat sinkronisasi.',
+    });
+    return finish('gagal');
+  }
+}

@@ -10,6 +10,10 @@ import {
   ssoConfig, authorizeUrl, newSsoState, newCodeVerifier, pkceChallenge,
   stateCocok, parseUserinfo, decideSsoLink, peranCocok,
 } from './sso';
+import {
+  directoryConfig, syncConfigured, startSync, listSyncRuns, getRunningRun,
+  failStaleRuns, SYNC_GROUPS,
+} from './sync';
 
 const PORT = Number(process.env.PORT || 3106);
 const loginAttempts = new Map<string, { n: number; until: number }>();
@@ -254,6 +258,13 @@ app.get('/auth/callback', async ({ query, cookie, set }) => {
         client_id: cfg.clientId,
         redirect_uri: cfg.redirectUri,
         code_verifier: verifier,
+        // Klien confidential (untuk sinkronisasi Directory) wajib
+        // membuktikan client_secret juga di grant ini; klien public
+        // cukup PKCE. Secret hanya dikirim bila env terisi, pola
+        // GezyTeach — deploy kode ini dulu, baru jadikan confidential.
+        ...(process.env.GEZYLOGIN_CLIENT_SECRET
+          ? { client_secret: process.env.GEZYLOGIN_CLIENT_SECRET }
+          : {}),
       }),
       signal: AbortSignal.timeout(10000),
     });
@@ -934,6 +945,7 @@ app.get('/admin', async ({ user }) => {
   const piket = await q<Row>('SELECT jp.*, u.nama AS guru_nama FROM jadwal_piket jp JOIN users u ON u.id = jp.guru_id ORDER BY jp.hari ASC, u.nama ASC');
   const batas = await getSetting('batas_terlambat_menit', '10');
   const body = `<h1>Admin</h1>
+  <div class="card"><h2>Sinkronisasi Data Master</h2><p class="muted">Tarik kelas, guru, murid, dan ortu dari GezyLogin (satu arah). Simulasi dulu untuk melihat laporannya sebelum menerapkan.</p><a class="btn" href="/admin/sinkronisasi">Buka Sinkronisasi</a></div>
   <div class="card"><h2>Tautan SSO GezyLogin</h2><p class="muted">Login GezyLogin yang belum terhubung ke pengguna GezyPiket menunggu ditautkan manual di sana.</p><a class="btn" href="/admin/tautan-sso">Buka Tautan SSO</a></div>
   <div class="card"><h2>Tambah kelas</h2><form method="post" action="/admin/kelas"><div class="row"><input name="nama" placeholder="Nama kelas, mis. VII-6" required><input name="tahun_ajaran" value="2026/2027"></div><button class="btn" style="margin-top:10px">Tambah kelas</button></form></div>
   <div class="card"><h2>Tambah jadwal</h2><form method="post" action="/admin/jadwal"><div class="row">
@@ -960,6 +972,112 @@ app.get('/admin', async ({ user }) => {
   <div class="card"><h2>Pengguna</h2><table>${users.map((x: any) => `<tr><td>${esc(x.nama)}<br><span class="muted">${esc(x.username)} · ${esc(x.peran)}</span></td><td>${x.aktif ? 'Aktif' : 'Nonaktif'}</td></tr>`).join('')}</table></div>`;
   return new Response(layout('Admin', u, body), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
 });
+
+
+// ---------- Admin: Sinkronisasi data master GezyLogin ----------
+// Satu arah pusat -> GezyPiket. Simulasi tidak menulis data master;
+// terapkan berjalan di latar belakang dan laporannya tercatat di
+// sync_runs. Halaman ini memuat ulang sendiri selama run berjalan.
+
+const LABEL_GRUP: Record<string, string> = {
+  periode: 'Periode', kelas: 'Kelas', guru: 'Guru/Staf',
+  murid: 'Murid', ortu: 'Orang Tua', relasi: 'Relasi Ortu-Murid',
+};
+
+function tabelHitungan(counts: any): string {
+  if (!counts) return '';
+  const baris = SYNC_GROUPS.map((g) => {
+    const c = counts[g] ?? { dibuat: 0, diperbarui: 0, dilewati: 0, gagal: 0 };
+    return `<tr><td>${LABEL_GRUP[g]}</td><td>${c.dibuat}</td><td>${c.diperbarui}</td><td>${c.dilewati}</td><td>${c.gagal}</td></tr>`;
+  }).join('');
+  return `<table><tr><th>Kelompok</th><th>Dibuat</th><th>Diperbarui</th><th>Dilewati</th><th>Gagal</th></tr>${baris}</table>`;
+}
+
+app.get('/admin/sinkronisasi', async ({ user, query }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  await failStaleRuns();
+  const cfg = directoryConfig();
+  const configured = syncConfigured();
+  const running = await getRunningRun();
+  const runs = await listSyncRuns(10);
+  const terakhir = runs[0] ?? null;
+  const pesan = String((query as any).pesan || '');
+  const galat = String((query as any).galat || '');
+
+  const statusKonfig = configured
+    ? `<p><span class="pill ok">Terkonfigurasi</span> <span class="muted">Directory: ${esc(cfg.baseUrl)} · klien <b>${esc(cfg.clientId)}</b> · secret terisi di .env (tidak ditampilkan).</span></p>`
+    : `<p><span class="pill warn">Belum dikonfigurasi</span></p>
+      <p class="muted">Sinkronisasi butuh client secret Directory. Urutannya:</p>
+      <ol class="muted">
+      <li>Deploy GezyPiket 1.2.0 dulu (kode ini) — jangan dibalik, klien confidential wajib secret juga saat login SSO.</li>
+      <li>Panel Admin GezyLogin → Klien Aplikasi → <b>GezyPiket</b>: jadikan klien <b>confidential</b>, lalu buat <b>client_secret</b>.</li>
+      <li>Salin secret itu ke <code>.env</code> GezyPiket sebagai <code>GEZYLOGIN_CLIENT_SECRET=…</code></li>
+      <li>Restart layanan <code>muse-piket</code>, lalu kembali ke halaman ini.</li>
+      </ol>`;
+
+  const tombol = configured && !running
+    ? `<div class="row">
+      <form method="post" action="/admin/sinkronisasi/simulasi"><button class="btn ghost" style="width:100%">Simulasi (tidak menulis)</button></form>
+      <form method="post" action="/admin/sinkronisasi/terapkan" onsubmit="return confirm('Sinkronkan data master dari GezyLogin sekarang? Data master lokal akan ditimpa pusat; jadwal, kartu QR, dan kehadiran tidak disentuh.')"><button class="btn" style="width:100%">Sinkronkan Sekarang</button></form>
+      </div>
+      <p class="muted">Jalankan Simulasi dulu dan periksa laporannya. Sinkronisasi berjalan di latar belakang; halaman ini memuat ulang sendiri sampai selesai.</p>`
+    : running
+      ? `<p><span class="pill warn">Berjalan</span> <span class="muted">Sinkronisasi ${esc(running.mode)} sejak ${esc(String(running.started_at).slice(0, 16))} sedang berjalan di latar belakang. Halaman dimuat ulang otomatis…</span></p>`
+      : `<p class="muted">Tombol sinkronisasi aktif sesudah konfigurasi di atas selesai.</p>`;
+
+  const laporanTerakhir = terakhir
+    ? `<div class="card"><h2>Run terakhir — ${esc(terakhir.mode)} · ${esc(terakhir.status)}</h2>
+      <p class="muted">Mulai ${esc(String(terakhir.started_at).slice(0, 16))}${terakhir.finished_at ? ` · selesai ${esc(String(terakhir.finished_at).slice(0, 16))}` : ''}</p>
+      ${tabelHitungan(terakhir.counts)}
+      ${Array.isArray(terakhir.errors) && terakhir.errors.length
+        ? `<h2 style="margin-top:14px">Galasan (${terakhir.errors.length})</h2><table><tr><th>Kelompok</th><th>Kunci</th><th>Pesan</th></tr>${terakhir.errors.map((e: any) => `<tr><td>${esc(LABEL_GRUP[e.entitas] ?? e.entitas)}</td><td>${esc(e.kunci)}</td><td>${esc(e.pesan)}</td></tr>`).join('')}</table>`
+        : '<p class="muted">Tidak ada galasan.</p>'}
+      ${Array.isArray(terakhir.catatan) && terakhir.catatan.length
+        ? `<h2 style="margin-top:14px">Catatan</h2><ul class="muted">${terakhir.catatan.map((c: string) => `<li>${esc(c)}</li>`).join('')}</ul>`
+        : ''}
+      </div>`
+    : '<div class="card"><p class="muted">Belum pernah sinkronisasi.</p></div>';
+
+  const riwayat = runs.length
+    ? `<div class="card"><h2>Riwayat</h2><table><tr><th>Mulai</th><th>Mode</th><th>Status</th><th>Selesai</th></tr>${runs.map((r: any) => `<tr><td>${esc(String(r.started_at).slice(0, 16))}</td><td>${esc(r.mode)}</td><td>${esc(r.status)}</td><td>${r.finished_at ? esc(String(r.finished_at).slice(0, 16)) : '—'}</td></tr>`).join('')}</table></div>`
+    : '';
+
+  const body = `<h1>Sinkronisasi</h1>
+  ${pesan ? `<div class="card"><p style="color:var(--ok)">${esc(pesan)}</p></div>` : ''}
+  ${galat ? `<div class="card"><p style="color:var(--bad)">${esc(galat)}</p></div>` : ''}
+  <div class="card"><h2>Data master GezyLogin → GezyPiket</h2>
+  <p class="muted">Satu arah: periode aktif, kelas + wali, guru/staf, murid enrolmen aktif, dan ortu beserta relasinya ditarik dari pusat. Pusat menang untuk data master itu. Yang tidak disentuh: jadwal, jadwal piket, kartu QR, sesi, kehadiran, laporan, dan kata sandi lokal. Murid yang hilang dari pusat dinonaktifkan, tidak dihapus. Admin lokal murni tidak dinonaktifkan.</p>
+  ${statusKonfig}
+  ${tombol}
+  </div>
+  ${laporanTerakhir}
+  ${riwayat}`;
+  const extra = running
+    ? '<script>setTimeout(function(){location.reload()},3000)</script>'
+    : '';
+  return new Response(layout('Sinkronisasi', u, body, extra), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+});
+
+async function mulaiSinkronisasi(user: User | null, mode: 'simulasi' | 'terapkan', set: any) {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  if (!syncConfigured()) {
+    set.headers.location = `/admin/sinkronisasi?galat=${encodeURIComponent('Belum dikonfigurasi: isi GEZYLOGIN_CLIENT_SECRET di .env lalu restart layanan.')}`;
+    set.status = 302;
+    return '';
+  }
+  const hasil = await startSync({ mode, triggeredBy: { id: u.id, nama: u.nama } });
+  const teks = hasil.started
+    ? `Sinkronisasi ${mode} dimulai di latar belakang. Laporan muncul di halaman ini begitu selesai.`
+    : 'Sinkronisasi lain sedang berjalan; tunggu sampai selesai.';
+  set.headers.location = `/admin/sinkronisasi?pesan=${encodeURIComponent(teks)}`;
+  set.status = 302;
+  return '';
+}
+
+app.post('/admin/sinkronisasi/simulasi', async ({ user, set }) => mulaiSinkronisasi(user, 'simulasi', set));
+app.post('/admin/sinkronisasi/terapkan', async ({ user, set }) => mulaiSinkronisasi(user, 'terapkan', set));
 
 // ---------- Admin: Tautan SSO ----------
 // Antrean login GezyLogin yang belum dikenal. Admin menautkan ke

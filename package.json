@@ -20,8 +20,9 @@
     "seed:pengguna": "bun run scripts/seed-pengguna.ts",
     "seed:test": "bun run scripts/seed-test.ts",
     "start": "bun run src/index.ts",
-    "test": "bun test"
+    "test": "bun test",
+    "verify:sync": "DB_NAME=muse_piket_sync_test bun run scripts/verify-sync.ts"
   },
   "type": "module",
-  "version": "1.1.1"
+  "version": "1.2.0"
 }
