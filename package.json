@@ -24,5 +24,5 @@
     "verify:sync": "DB_NAME=muse_piket_sync_test bun run scripts/verify-sync.ts"
   },
   "type": "module",
-  "version": "1.2.0"
+  "version": "1.2.1"
 }

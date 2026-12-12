@@ -1031,8 +1031,8 @@ app.get('/admin/sinkronisasi', async ({ user, query }) => {
       <p class="muted">Mulai ${esc(String(terakhir.started_at).slice(0, 16))}${terakhir.finished_at ? ` · selesai ${esc(String(terakhir.finished_at).slice(0, 16))}` : ''}</p>
       ${tabelHitungan(terakhir.counts)}
       ${Array.isArray(terakhir.errors) && terakhir.errors.length
-        ? `<h2 style="margin-top:14px">Galasan (${terakhir.errors.length})</h2><table><tr><th>Kelompok</th><th>Kunci</th><th>Pesan</th></tr>${terakhir.errors.map((e: any) => `<tr><td>${esc(LABEL_GRUP[e.entitas] ?? e.entitas)}</td><td>${esc(e.kunci)}</td><td>${esc(e.pesan)}</td></tr>`).join('')}</table>`
-        : '<p class="muted">Tidak ada galasan.</p>'}
+        ? `<h2 style="margin-top:14px">Baris Gagal (${terakhir.errors.length})</h2><table><tr><th>Kelompok</th><th>Kunci</th><th>Pesan</th></tr>${terakhir.errors.map((e: any) => `<tr><td>${esc(LABEL_GRUP[e.entitas] ?? e.entitas)}</td><td>${esc(e.kunci)}</td><td>${esc(e.pesan)}</td></tr>`).join('')}</table>`
+        : '<p class="muted">Tidak ada baris gagal.</p>'}
       ${Array.isArray(terakhir.catatan) && terakhir.catatan.length
         ? `<h2 style="margin-top:14px">Catatan</h2><ul class="muted">${terakhir.catatan.map((c: string) => `<li>${esc(c)}</li>`).join('')}</ul>`
         : ''}

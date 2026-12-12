@@ -83,7 +83,7 @@ Murid yang hilang dari pusat dinonaktifkan, tidak dihapus — riwayat
 kehadiran dan kartu QR tetap utuh. Admin lokal murni (tidak ada di
 pusat) tidak dinonaktifkan. Akun baru dari sync kata sandi lokalnya
 acak tak terpakai; masuknya lewat SSO. Setiap jalan tercatat di
-`sync_runs` dengan hitungan per kelompok + daftar galasan beralasan;
+`sync_runs` dengan hitungan per kelompok + daftar baris gagal beserta alasannya;
 tidak ada kegagalan diam-diam.
 
 Konfigurasi, urutannya penting:
