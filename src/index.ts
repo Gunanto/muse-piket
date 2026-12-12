@@ -18,9 +18,13 @@ import {
   imporPiket, TEMPLATE_PIKET_CSV, type LaporanImpor,
 } from './impor-piket';
 import {
-  parseJam, isTerlambat, waktuScan, tanggalValid,
+  parseJam, isTerlambat, waktuScan, tanggalValid, wibDariDate,
   statusTampilManual, hitungStatusManual, STATUS_HALAMAN_KELAS,
 } from './absensi';
+import {
+  KATEGORI_IZIN, LABEL_KATEGORI, validasiFormIzin, efekAbsensiIzin,
+  catatanIzinPulang, tanggalIndonesia, type FormIzin,
+} from './izin-pulang';
 
 const PORT = Number(process.env.PORT || 3106);
 const loginAttempts = new Map<string, { n: number; until: number }>();
@@ -731,7 +735,10 @@ async function rekapKelas(kelasId: number, dari: string, sampai: string) {
        COALESCE(SUM(kh.status='SAKIT'), 0) sakit,
        COALESCE(SUM(kh.status='IZIN'), 0) izin,
        COALESCE(SUM(kh.status='ALPA'), 0) alpa,
-       COALESCE(SUM(kh.status='BELUM_ABSEN'), 0) belum
+       COALESCE(SUM(kh.status='BELUM_ABSEN'), 0) belum,
+       (SELECT COUNT(*) FROM izin_pulang ip
+         WHERE ip.murid_id = m.id AND ip.status = 'AKTIF'
+           AND ip.tanggal BETWEEN ? AND ?) izin_pulang
      FROM murid m
      LEFT JOIN sesi_absensi s
        ON s.tanggal BETWEEN ? AND ?
@@ -739,7 +746,7 @@ async function rekapKelas(kelasId: number, dari: string, sampai: string) {
      LEFT JOIN kehadiran kh ON kh.sesi_id = s.id AND kh.murid_id = m.id
      WHERE m.kelas_id = ? AND m.aktif = 1
      GROUP BY m.id, m.nama, m.nis ORDER BY m.nama`,
-    [dari, sampai, kelasId, kelasId],
+    [dari, sampai, dari, sampai, kelasId, kelasId],
   );
 }
 
@@ -751,8 +758,8 @@ app.get('/api/rekap', async ({ user, query }) => {
   if (!tanggalValid(dari) || !tanggalValid(sampai)) return errJson('Tanggal tidak valid', 422);
   const rows = await rekapKelas(Number(kelasId), dari, sampai);
   if (format === 'csv') {
-    const head = 'NIS,Nama,Hadir,Terlambat,Sakit,Izin,Alpa,Belum absen\n';
-    const lines = rows.map((r: any) => [r.nis, `"${String(r.nama).replace(/"/g, '""')}"`, r.hadir, r.terlambat, r.sakit, r.izin, r.alpa, r.belum].join(',')).join('\n');
+    const head = 'NIS,Nama,Hadir,Terlambat,Sakit,Izin,Alpa,Belum absen,Izin pulang\n';
+    const lines = rows.map((r: any) => [r.nis, `"${String(r.nama).replace(/"/g, '""')}"`, r.hadir, r.terlambat, r.sakit, r.izin, r.alpa, r.belum, r.izin_pulang].join(',')).join('\n');
     return new Response(head + lines, { headers: { 'Content-Type': 'text/csv' } });
   }
   return json({ ok: true, rekap: rows });
@@ -766,10 +773,13 @@ app.get('/api/saya/kehadiran', async ({ user, query }) => {
   if (!murid) return errJson('Akun belum terhubung ke data murid', 404);
   const bulan = (query as any).bulan || todayStr().slice(0, 7);
   const rows = await q<Row>(
-    `SELECT s.tanggal, kh.status, kh.jam_hadir, k.nama AS kelas
+    `SELECT s.tanggal, kh.status, kh.jam_hadir, k.nama AS kelas,
+            ip.jam_keluar AS izin_pulang_jam, ip.kategori AS izin_pulang_kategori
      FROM kehadiran kh JOIN sesi_absensi s ON s.id = kh.sesi_id
      LEFT JOIN jadwal j ON j.id = s.jadwal_id
      LEFT JOIN kelas k ON k.id = COALESCE(s.kelas_id, j.kelas_id)
+     LEFT JOIN izin_pulang ip ON ip.murid_id = kh.murid_id
+       AND ip.tanggal = s.tanggal AND ip.status = 'AKTIF'
      WHERE kh.murid_id = ? AND DATE_FORMAT(s.tanggal, '%Y-%m') = ?
      ORDER BY s.tanggal DESC, s.jadwal_id IS NOT NULL`,
     [murid.id, bulan],
@@ -803,10 +813,13 @@ app.get('/api/anak/:muridId/kehadiran', async ({ user, params, query }) => {
   if (!link) return errJson('Bukan anak Anda', 403);
   const bulan = (query as any).bulan || todayStr().slice(0, 7);
   const rows = await q<Row>(
-    `SELECT s.tanggal, kh.status, kh.jam_hadir, k.nama AS kelas
+    `SELECT s.tanggal, kh.status, kh.jam_hadir, k.nama AS kelas,
+            ip.jam_keluar AS izin_pulang_jam, ip.kategori AS izin_pulang_kategori
      FROM kehadiran kh JOIN sesi_absensi s ON s.id = kh.sesi_id
      LEFT JOIN jadwal j ON j.id = s.jadwal_id
      LEFT JOIN kelas k ON k.id = COALESCE(s.kelas_id, j.kelas_id)
+     LEFT JOIN izin_pulang ip ON ip.murid_id = kh.murid_id
+       AND ip.tanggal = s.tanggal AND ip.status = 'AKTIF'
      WHERE kh.murid_id = ? AND DATE_FORMAT(s.tanggal, '%Y-%m') = ?
      ORDER BY s.tanggal DESC, s.jadwal_id IS NOT NULL`,
     [params.muridId, bulan],
@@ -929,6 +942,30 @@ app.get('/', async ({ user, set }) => {
       const idWali = new Set(kelasWali.map((k: any) => Number(k.id)));
       data.kelasWali = perKelas.filter((r) => idWali.has(r.kelas_id));
     }
+    // Izin pulang (1.6.0): ringkasan hari ini untuk piket/admin;
+    // wali kelas melihat izin murid kelasnya + yang belum diketahui.
+    if (data.piketHariIni) {
+      data.izinHariIni = await q<Row>(
+        `SELECT ip.id, ip.jam_keluar, ip.kategori, ip.wali_diketahui_at,
+                m.nama AS murid_nama, k.nama AS kelas_nama
+         FROM izin_pulang ip JOIN murid m ON m.id = ip.murid_id
+         JOIN kelas k ON k.id = m.kelas_id
+         WHERE ip.tanggal = ? AND ip.status = 'AKTIF'
+         ORDER BY ip.jam_keluar, m.nama`,
+        [tanggal],
+      );
+    }
+    if (u.peran === 'GURU') {
+      data.izinWaliBelumDiketahui = await q<Row>(
+        `SELECT ip.id, ip.tanggal, ip.jam_keluar, ip.kategori, ip.alasan,
+                m.nama AS murid_nama, m.nis, k.nama AS kelas_nama
+         FROM izin_pulang ip JOIN murid m ON m.id = ip.murid_id
+         JOIN kelas k ON k.id = m.kelas_id
+         WHERE ip.wali_kelas_id = ? AND ip.wali_diketahui_at IS NULL AND ip.status = 'AKTIF'
+         ORDER BY ip.tanggal DESC, ip.jam_keluar DESC LIMIT 20`,
+        [u.id],
+      );
+    }
   }
   if (u.peran === 'MURID') {
     const m = await q1<Row>('SELECT * FROM murid WHERE user_id = ?', [u.id]);
@@ -942,6 +979,14 @@ app.get('/', async ({ user, set }) => {
       data.hariIni = row
         ? `${row.status}${row.jam_hadir ? ' · ' + String(row.jam_hadir).slice(0, 5) : ''}`
         : 'BELUM_ABSEN';
+      const izinSaya = await q1<Row>(
+        `SELECT jam_keluar, kategori FROM izin_pulang
+         WHERE murid_id = ? AND tanggal = ? AND status = 'AKTIF'`,
+        [m.id, tanggal],
+      );
+      if (izinSaya) {
+        data.hariIni += ` · ${catatanIzinPulang(String(izinSaya.jam_keluar), izinSaya.kategori)}`;
+      }
     }
   }
   return new Response(layout('Beranda', u, dashboardPage(u, data)), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
@@ -1013,6 +1058,14 @@ app.get('/absensi', async ({ user, query, set }) => {
          WHERE kh.sesi_id = ? ORDER BY m.nama`,
         [sesiId],
       );
+      // Catatan izin pulang aktif kelas+tanggal ini per murid (1.6.0).
+      const izinKelas = await q<Row>(
+        `SELECT ip.id, ip.murid_id, ip.jam_keluar, ip.kategori
+         FROM izin_pulang ip JOIN murid m ON m.id = ip.murid_id
+         WHERE m.kelas_id = ? AND ip.tanggal = ? AND ip.status = 'AKTIF'`,
+        [kelasId, tanggal],
+      );
+      const izinPerMurid = new Map(izinKelas.map((r: any) => [Number(r.murid_id), r]));
       const tampil = rows.filter((r: any) =>
         filter === 'semua' ? true
           : filter === 'belum' ? r.status === 'BELUM_ABSEN'
@@ -1042,9 +1095,13 @@ app.get('/absensi', async ({ user, query, set }) => {
             ? ' <span class="pill warn">Terlambat</span>'
             : '';
         const qr = r.sumber === 'SCAN' ? ' <span class="pill">QR</span>' : '';
+        const izin = izinPerMurid.get(Number(r.murid_id));
+        const catatanIzin = izin
+          ? `<br><a href="/izin-pulang?tanggal=${esc(tanggal)}"><span class="pill warn">${esc(catatanIzinPulang(String(izin.jam_keluar), izin.kategori))}</span></a>`
+          : '';
         return `<div class="murid-absen" data-belum="${r.status === 'BELUM_ABSEN' ? '1' : '0'}">
         <div class="identitas"><b>${esc(r.nama)}</b>${tanda}${qr}<br>
-        <span class="muted">${esc(r.nis)}${r.jam_hadir ? ' · scan ' + esc(String(r.jam_hadir).slice(0, 5)) : ''}</span></div>
+        <span class="muted">${esc(r.nis)}${r.jam_hadir ? ' · scan ' + esc(String(r.jam_hadir).slice(0, 5)) : ''}</span>${catatanIzin}</div>
         <div class="status-pilih" role="radiogroup" aria-label="Status ${esc(r.nama)}">${tombol}</div></div>`;
       }).join('');
       const hitungKelas = perKelas.find((r) => r.kelas_id === kelasId);
@@ -1162,12 +1219,13 @@ app.get('/rekap', async ({ user, query }) => {
         hadir: a.hadir + Number(r.hadir), terlambat: a.terlambat + Number(r.terlambat),
         sakit: a.sakit + Number(r.sakit), izin: a.izin + Number(r.izin),
         alpa: a.alpa + Number(r.alpa), belum: a.belum + Number(r.belum),
+        izinPulang: a.izinPulang + Number(r.izin_pulang),
       }),
-      { hadir: 0, terlambat: 0, sakit: 0, izin: 0, alpa: 0, belum: 0 },
+      { hadir: 0, terlambat: 0, sakit: 0, izin: 0, alpa: 0, belum: 0, izinPulang: 0 },
     );
-    isi = `<p class="muted">Jumlah kelas: ${tot.hadir} hadir · ${tot.terlambat} terlambat · ${tot.sakit} sakit · ${tot.izin} izin · ${tot.alpa} alpa · ${tot.belum} belum absen.</p>
-    <div class="tabel-gulir"><table><tr><th>Nama</th><th>Hadir</th><th>Terlambat</th><th>Sakit</th><th>Izin</th><th>Alpa</th><th>Belum</th></tr>` +
-      rows.map((r: any) => `<tr><td>${esc(r.nama)}<br><span class="muted">${esc(r.nis)}</span></td><td>${r.hadir}</td><td>${r.terlambat}</td><td>${r.sakit}</td><td>${r.izin}</td><td>${r.alpa}</td><td>${r.belum}</td></tr>`).join('') +
+    isi = `<p class="muted">Jumlah kelas: ${tot.hadir} hadir · ${tot.terlambat} terlambat · ${tot.sakit} sakit · ${tot.izin} izin · ${tot.alpa} alpa · ${tot.belum} belum absen · ${tot.izinPulang} izin pulang.</p>
+    <div class="tabel-gulir"><table><tr><th>Nama</th><th>Hadir</th><th>Terlambat</th><th>Sakit</th><th>Izin</th><th>Alpa</th><th>Belum</th><th>Izin pulang</th></tr>` +
+      rows.map((r: any) => `<tr><td>${esc(r.nama)}<br><span class="muted">${esc(r.nis)}</span></td><td>${r.hadir}</td><td>${r.terlambat}</td><td>${r.sakit}</td><td>${r.izin}</td><td>${r.alpa}</td><td>${r.belum}</td><td>${r.izin_pulang}</td></tr>`).join('') +
       `</table></div><p><a class="btn ghost noprint" href="/api/rekap?kelasId=${kelasId}&dari=${dari}&sampai=${sampai}&format=csv">Unduh CSV</a>
       <button class="btn ghost noprint" onclick="window.print()">🖨 Print Rekap Kehadiran</button></p>`;
   }
@@ -1270,6 +1328,564 @@ app.get('/kartu/cetak', async ({ user, query }) => {
   <button class="btn">Terbitkan &amp; Cetak Ulang Kartu Kelas Ini</button></form>
   <table><tr><th>Murid</th><th>Kartu</th></tr>${murid.map((m: any) => `<tr><td>${esc(m.nama)}</td><td>${m.kartu_status || 'Belum diterbitkan'}</td></tr>`).join('')}</table>`;
   return new Response(layout('Cetak Kartu', u, body), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+});
+
+
+// ---------- Izin Meninggalkan Sekolah / izin pulang awal (1.6.0) ----------
+// Tugas guru piket: murid yang sudah belajar lalu harus meninggalkan
+// sekolah (sakit ke RS, dijemput ortu kepentingan keluarga mendadak)
+// dicatat guru piket, diketahui wali kelas. Murid TETAP Hadir hari
+// itu; izin pulang bukan status Sakit/Izin absensi harian. Izin sah
+// dicatat piket walau wali belum mengonfirmasi "sudah mengetahui" —
+// kasus darurat tidak boleh menunggu.
+
+const PILIH_IZIN = `ip.*, m.nama AS murid_nama, m.nis, m.kelas_id,
+  k.nama AS kelas_nama, k.wali_kelas_id AS kelas_wali_id,
+  w.nama AS wali_nama, p.nama AS piket_nama,
+  dk.nama AS diketahui_nama, bt.nama AS dibatalkan_nama`;
+const GABUNG_IZIN = `FROM izin_pulang ip
+  JOIN murid m ON m.id = ip.murid_id
+  JOIN kelas k ON k.id = m.kelas_id
+  LEFT JOIN users w ON w.id = ip.wali_kelas_id
+  LEFT JOIN users p ON p.id = ip.disetujui_oleh
+  LEFT JOIN users dk ON dk.id = ip.wali_diketahui_oleh
+  LEFT JOIN users bt ON bt.id = ip.dibatalkan_oleh`;
+
+async function ambilIzin(id: number) {
+  return q1<Row>(`SELECT ${PILIH_IZIN} ${GABUNG_IZIN} WHERE ip.id = ?`, [id]);
+}
+
+function halamanPesanIzin(u: User, judul: string, pesan: string, status = 422) {
+  const body = `<div class="card"><h1>${esc(judul)}</h1><p>${esc(pesan)}</p>
+  <p style="margin-top:14px"><a class="btn" href="/izin-pulang">Kembali ke Izin Pulang</a></p></div>`;
+  return new Response(layout(judul, u, body), {
+    status, headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  });
+}
+
+/** Status absensi harian murid pada tanggal itu (null = belum ada baris/sesi). */
+async function statusAbsensiMurid(muridId: number, kelasId: number, tanggal: string) {
+  const row = await q1<Row>(
+    `SELECT kh.status FROM sesi_absensi s
+     JOIN kehadiran kh ON kh.sesi_id = s.id AND kh.murid_id = ?
+     WHERE s.kelas_harian_id = ? AND s.tanggal = ?`,
+    [muridId, kelasId, tanggal],
+  );
+  return row?.status ? String(row.status) : null;
+}
+
+interface HasilSimpanIzin {
+  izinId: number;
+  pesan: string;
+}
+
+/**
+ * Simpan izin (buat/edit) beserta akibatnya ke absensi harian.
+ * Mengembalikan { bentrok: status } bila status absensi Sakit/Izin/
+ * Alpa dan piket belum mengonfirmasi sudah memeriksa — tidak ada
+ * yang ditulis dalam keadaan itu.
+ */
+async function simpanIzinPulang(
+  u: User,
+  form: FormIzin,
+  izinLama: Row | null,
+  konfirmasiBentrok: boolean,
+): Promise<HasilSimpanIzin | { bentrok: string }> {
+  const murid = await q1<Row>(
+    `SELECT m.*, k.nama AS kelas_nama, k.wali_kelas_id, w.nama AS wali_nama
+     FROM murid m JOIN kelas k ON k.id = m.kelas_id
+     LEFT JOIN users w ON w.id = k.wali_kelas_id WHERE m.id = ?`,
+    [form.muridId],
+  );
+  if (!murid) throw new Error('MURID_TIDAK_DITEMUKAN');
+  const ganda = await q1<Row>(
+    `SELECT id FROM izin_pulang WHERE murid_id = ? AND tanggal = ? AND status = 'AKTIF'
+     ${izinLama ? 'AND id <> ?' : ''}`,
+    izinLama ? [form.muridId, form.tanggal, izinLama.id] : [form.muridId, form.tanggal],
+  );
+  if (ganda) throw new Error('IZIN_GANDA');
+  const statusDb = await statusAbsensiMurid(form.muridId, Number(murid.kelas_id), form.tanggal);
+  const efek = efekAbsensiIzin(statusDb);
+  if (efek === 'bentrok' && !konfirmasiBentrok) return { bentrok: statusDb! };
+
+  const waliId = murid.wali_kelas_id ? Number(murid.wali_kelas_id) : null;
+  const sudahDiketahui = !!(izinLama?.wali_diketahui_at);
+  const tandaiDiketahui = form.waliDiketahui && waliId && !sudahDiketahui;
+  let izinId: number;
+  if (izinLama) {
+    izinId = Number(izinLama.id);
+    await q(
+      `UPDATE izin_pulang SET tanggal = ?, jam_keluar = ?, kategori = ?, alasan = ?,
+         tujuan = ?, penjemput_nama = ?, penjemput_hubungan = ?, wali_kelas_id = ?
+         ${tandaiDiketahui ? ', wali_diketahui_oleh = ?, wali_diketahui_at = NOW()' : ''}
+       WHERE id = ?`,
+      [
+        form.tanggal, form.jamKeluar, form.kategori, form.alasan, form.tujuan,
+        form.penjemputNama, form.penjemputHubungan, waliId,
+        ...(tandaiDiketahui ? [waliId] : []), izinId,
+      ],
+    );
+  } else {
+    const r: any = await q(
+      `INSERT INTO izin_pulang
+         (murid_id, tanggal, jam_keluar, kategori, alasan, tujuan,
+          penjemput_nama, penjemput_hubungan, disetujui_oleh, wali_kelas_id,
+          wali_diketahui_oleh, wali_diketahui_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${tandaiDiketahui ? 'NOW()' : 'NULL'})`,
+      [
+        form.muridId, form.tanggal, form.jamKeluar, form.kategori, form.alasan,
+        form.tujuan, form.penjemputNama, form.penjemputHubungan, u.id, waliId,
+        tandaiDiketahui ? waliId : null,
+      ],
+    );
+    izinId = Number(r.insertId);
+  }
+
+  const catatan: string[] = [];
+  if (efek === 'jadi_hadir') {
+    // Murid terbukti ada di sekolah: catat Hadir (manual piket),
+    // dengan peringatan yang ditampilkan ke piket sesudah simpan.
+    const { sesiId } = await openDailySession(u, Number(murid.kelas_id), form.tanggal);
+    await q(
+      `UPDATE kehadiran SET status = 'HADIR', sumber = 'MANUAL', dicatat_oleh = ?,
+         keterangan = ? WHERE sesi_id = ? AND murid_id = ? AND status = 'BELUM_ABSEN'`,
+      [u.id, catatanIzinPulang(form.jamKeluar, form.kategori), sesiId, form.muridId],
+    );
+    catatan.push(
+      `Perhatian: ${murid.nama} masih Belum Absen hari itu, jadi sekarang dicatat Hadir (manual piket) karena terbukti ada di sekolah.`,
+    );
+  } else if (efek === 'bentrok') {
+    catatan.push(
+      `Status absensi ${murid.nama} hari itu tetap ${statusDb} (tidak ditimpa) sesuai pemeriksaan Anda.`,
+    );
+  }
+  if (!form.penjemputNama) {
+    catatan.push('Peringatan: penjemput kosong — murid berangkat sendiri. Pastikan itu memang disetujui.');
+  }
+  if (!waliId) {
+    catatan.push(`Kelas ${murid.kelas_nama} belum punya wali kelas, jadi belum ada yang menandai "diketahui wali".`);
+  } else if (!sudahDiketahui && !tandaiDiketahui) {
+    catatan.push(`Wali kelas (${murid.wali_nama}) belum menandai sudah mengetahui; izin tetap sah tercatat.`);
+  }
+  await logAktivitas(
+    u.id, izinLama ? 'edit_izin_pulang' : 'buat_izin_pulang', 'izin_pulang', izinId,
+    izinLama ? { tanggal: tanggalStr(izinLama.tanggal), jam_keluar: String(izinLama.jam_keluar).slice(0, 5), kategori: izinLama.kategori } : null,
+    {
+      muridId: form.muridId, tanggal: form.tanggal, jamKeluar: form.jamKeluar,
+      kategori: form.kategori, efekAbsensi: efek, statusAbsensi: statusDb,
+      waliDiketahui: sudahDiketahui || tandaiDiketahui,
+    },
+  );
+  return {
+    izinId,
+    pesan: `Izin pulang ${murid.nama} (${murid.nis}, kelas ${murid.kelas_nama}) jam ${form.jamKeluar} tercatat. ${catatan.join(' ')}`.trim(),
+  };
+}
+
+/** Halaman konfirmasi bentrok: status S/I/A, piket memeriksa dulu. */
+function halamanBentrokIzin(
+  u: User,
+  b: Record<string, string>,
+  statusDb: string,
+  aksi: string,
+  muridNama: string,
+) {
+  const tersembunyi = Object.entries(b)
+    .filter(([k]) => k !== 'konfirmasi_bentrok')
+    .map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`)
+    .join('');
+  const body = `<div class="card"><h1>Periksa dulu — status absensi bentrok</h1>
+  <p><span class="pill warn">Bentrok</span> Status absensi <b>${esc(muridNama)}</b> tanggal
+  ${esc(b.tanggal || '')} adalah <b>${esc(statusDb)}</b>, tetapi izin pulang berarti murid
+  ada di sekolah lalu meninggalkan sekolah. Periksa dulu mana yang benar
+  (mungkin status absensinya yang perlu dikoreksi di Absensi Siswa).</p>
+  <p class="muted">Bila izin ini tetap dicatat, status absensi <b>tidak ditimpa</b> —
+  tetap ${esc(statusDb)}. Izin pulang yang tercatat akan tampil sebagai catatan hari itu.</p>
+  <form method="post" action="${esc(aksi)}">${tersembunyi}
+  <label class="check"><input type="checkbox" name="konfirmasi_bentrok" value="1" required>
+  <span>Saya sudah memeriksa dan izin pulang ini tetap dicatat; status absensi ${esc(statusDb)} tidak diubah.</span></label>
+  <div class="row" style="margin-top:12px"><button class="btn">Tetap Catat Izin</button>
+  <a class="btn ghost" href="/izin-pulang">Batal, kembali</a></div></form></div>`;
+  return new Response(layout('Izin Pulang', u, body), {
+    status: 422, headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  });
+}
+
+function barisIzinHtml(u: User, r: Row, kembali: string): string {
+  const batal = r.status === 'DIBATALKAN';
+  const diketahui = r.wali_diketahui_at
+    ? `<span class="pill ok">Diketahui wali</span> <span class="muted">${esc(r.diketahui_nama || r.wali_nama || '')}</span>`
+    : r.wali_kelas_id
+      ? `<span class="pill warn">Belum diketahui wali</span> <span class="muted">${esc(r.wali_nama || '')}</span>`
+      : '<span class="pill">Kelas belum ada wali</span>';
+  const bolehDiketahui = !batal && !r.wali_diketahui_at && r.wali_kelas_id &&
+    (u.peran === 'ADMIN' || Number(r.wali_kelas_id) === u.id);
+  const tombolDiketahui = bolehDiketahui
+    ? `<form method="post" action="/izin-pulang/${r.id}/diketahui" style="display:inline">
+       <input type="hidden" name="kembali" value="${esc(kembali)}">
+       <button class="btn ok" style="min-height:36px;padding:6px 12px">Sudah mengetahui</button></form>`
+    : '';
+  const aksi = batal ? '' : `
+    <a class="btn ghost" style="min-height:36px;padding:6px 12px" href="/izin-pulang/${r.id}/cetak">Cetak surat</a>
+    <a class="btn ghost" style="min-height:36px;padding:6px 12px" href="/izin-pulang/${r.id}/edit">Edit</a>
+    <details style="display:inline-block;vertical-align:top"><summary class="btn danger" style="min-height:36px;padding:6px 12px">Batalkan</summary>
+    <form method="post" action="/izin-pulang/${r.id}/batal" style="margin-top:8px;min-width:260px">
+    <label>Alasan pembatalan (wajib)</label>
+    <input name="alasan_batal" required placeholder="mis. murid tidak jadi pulang">
+    <button class="btn danger" style="margin-top:8px">Batalkan izin ini</button></form></details>`;
+  return `<div class="murid-absen"><div class="identitas">
+  <b>${esc(r.murid_nama)}</b> ${batal ? '<span class="pill bad">Dibatalkan</span>' : ''}
+  <span class="pill">${esc(LABEL_KATEGORI[r.kategori as keyof typeof LABEL_KATEGORI] || r.kategori)}</span><br>
+  <span class="muted">${esc(r.nis)} · Kelas ${esc(r.kelas_nama)} · ${esc(tanggalStr(r.tanggal))}
+  jam ${esc(String(r.jam_keluar).slice(0, 5))}${r.tujuan ? ' · tujuan ' + esc(r.tujuan) : ''}</span><br>
+  ${esc(r.alasan)}<br>
+  <span class="muted">Penjemput: ${r.penjemput_nama
+    ? `${esc(r.penjemput_nama)}${r.penjemput_hubungan ? ' (' + esc(r.penjemput_hubungan) + ')' : ''}`
+    : '<b>tidak ada — berangkat sendiri</b>'}
+  · Dicatat guru piket: ${esc(r.piket_nama || '—')}</span><br>
+  ${diketahui}
+  ${batal ? `<br><span class="muted">Dibatalkan oleh ${esc(r.dibatalkan_nama || '—')}: ${esc(r.alasan_batal || '')}</span>` : ''}
+  </div><div class="row" style="flex:none">${tombolDiketahui}${aksi}</div></div>`;
+}
+
+app.get('/izin-pulang', async ({ user, query }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'GURU' && u.peran !== 'ADMIN') {
+    return new Response('Hanya guru atau admin', { status: 403 });
+  }
+  const tanggal = tanggalValid((query as any).tanggal) ? (query as any).tanggal : todayStr();
+  const kelasId = Number((query as any).kelasId || 0);
+  const kelasForm = Number((query as any).kelasForm || 0);
+  const cari = String((query as any).cari || '').trim();
+  const pesan = String((query as any).pesan || '');
+  const kelasList = await q<Row>(
+    `SELECT k.*, w.nama AS wali_nama FROM kelas k
+     LEFT JOIN users w ON w.id = k.wali_kelas_id ORDER BY k.nama`,
+  );
+  const piketHariIni = await isPiketOnDuty(u, tanggal);
+
+  // Pilihan murid form: dari kelas yang dipilih, atau hasil cari
+  // nama/NIS lintas kelas. Label memuat NIS + kelas + status absensi
+  // tanggal form supaya tidak salah orang dan bentrok terlihat awal.
+  let opsiMurid = '<option value="">— pilih kelas atau cari murid dulu —</option>';
+  let waliForm = '';
+  if (cari || kelasForm) {
+    const muridList = await q<Row>(
+      `SELECT m.id, m.nama, m.nis, k.nama AS kelas_nama, w.nama AS wali_nama,
+              kh.status AS status_hari_ini
+       FROM murid m JOIN kelas k ON k.id = m.kelas_id
+       LEFT JOIN users w ON w.id = k.wali_kelas_id
+       LEFT JOIN sesi_absensi s ON s.kelas_harian_id = m.kelas_id AND s.tanggal = ?
+       LEFT JOIN kehadiran kh ON kh.sesi_id = s.id AND kh.murid_id = m.id
+       WHERE m.aktif = 1
+       ${cari ? 'AND (m.nama LIKE ? OR m.nis LIKE ?)' : 'AND m.kelas_id = ?'}
+       ORDER BY k.nama, m.nama LIMIT 60`,
+      cari ? [tanggal, `%${cari}%`, `%${cari}%`] : [tanggal, kelasForm],
+    );
+    opsiMurid = muridList.map((m: any) =>
+      `<option value="${m.id}">${esc(m.nama)} — NIS ${esc(m.nis)} · Kelas ${esc(m.kelas_nama)} · status: ${esc(m.status_hari_ini || 'BELUM_ABSEN')}${m.wali_nama ? ' · wali: ' + esc(m.wali_nama) : ''}</option>`,
+    ).join('') || '<option value="">Tidak ada murid yang cocok</option>';
+    if (kelasForm && !cari) {
+      const k = kelasList.find((x: any) => Number(x.id) === kelasForm);
+      waliForm = k
+        ? `<p class="muted">Wali kelas ${esc(k.nama)}: <b>${esc(k.wali_nama || 'belum ada')}</b> — tampil otomatis, tidak perlu dipilih.</p>`
+        : '';
+    }
+  }
+  const sekarang = wibDariDate(new Date());
+  const formBuat = `<div class="card"><h2>Buat izin pulang</h2>
+  ${piketHariIni
+    ? `<p class="muted">Anda guru piket bertugas tanggal ${esc(tanggal)} (atau admin). Izin tetap sah dicatat walau wali kelas belum mengonfirmasi — kasus darurat tidak menunggu.</p>`
+    : `<p style="color:var(--warn)">Anda bukan guru piket bertugas tanggal ${esc(tanggal)} — menyimpan izin tanggal itu akan ditolak. Yang mencatat adalah guru piket bertugas atau admin.</p>`}
+  <form method="get" action="/izin-pulang"><div class="row">
+  <div><label>Pilih kelas murid</label><select name="kelasForm" onchange="this.form.submit()">
+    <option value="">— pilih kelas —</option>
+    ${kelasList.map((k: any) => `<option value="${k.id}" ${Number(k.id) === kelasForm ? 'selected' : ''}>${esc(k.nama)}</option>`).join('')}
+  </select></div>
+  <div><label>atau cari nama / NIS</label><input name="cari" value="${esc(cari)}" placeholder="ketik nama atau NIS"></div>
+  <input type="hidden" name="tanggal" value="${esc(tanggal)}">
+  </div><div style="margin-top:10px"><button class="btn ghost">Cari murid</button></div></form>
+  <form method="post" action="/izin-pulang">
+  <label>Murid (periksa nama, NIS, dan kelasnya)</label>
+  <select name="muridId" required>${opsiMurid}</select>
+  ${waliForm}
+  <div class="row">
+  <div><label>Tanggal</label><input type="date" name="tanggal" value="${esc(tanggal)}" required></div>
+  <div><label>Jam keluar</label><input type="time" name="jam_keluar" value="${esc(sekarang.jam.slice(0, 5))}" required></div>
+  <div><label>Kategori</label><select name="kategori" required>
+    ${KATEGORI_IZIN.map((k) => `<option value="${k}">${LABEL_KATEGORI[k]}</option>`).join('')}
+  </select></div></div>
+  <label>Alasan rinci</label>
+  <input name="alasan" required placeholder="mis. sakit perut, harus diperiksa di RS">
+  <div class="row">
+  <div><label>Tujuan</label><input name="tujuan" placeholder="mis. RS / rumah"></div>
+  <div><label>Dijemput oleh (nama)</label><input name="penjemput_nama" placeholder="kosongkan bila berangkat sendiri"></div>
+  <div><label>Hubungan dengan murid</label><input name="penjemput_hubungan" placeholder="mis. Ibu / Ayah / Wali"></div>
+  </div>
+  <p class="muted">Penjemput boleh kosong bila murid berangkat sendiri — akan ada peringatan saat disimpan.
+  Murid yang izin pulang tetap <b>Hadir</b> hari itu. Bila statusnya masih Belum Absen, ia dicatat
+  Hadir dengan peringatan; bila Sakit/Izin/Alpa, Anda diminta memeriksa dulu.</p>
+  <label class="check"><input type="checkbox" name="wali_diketahui" value="1">
+  <span>Wali kelas sudah diberi tahu (diketahui wali kelas)</span></label>
+  <div style="margin-top:12px"><button class="btn" style="width:100%">Catat Izin Pulang</button></div>
+  </form></div>`;
+
+  // Izin murid kelas yang diwalikan pengguna ini, belum diketahui.
+  const belumDiketahui = u.peran === 'GURU'
+    ? await q<Row>(
+      `SELECT ${PILIH_IZIN} ${GABUNG_IZIN}
+       WHERE ip.wali_kelas_id = ? AND ip.wali_diketahui_at IS NULL AND ip.status = 'AKTIF'
+       ORDER BY ip.tanggal DESC, ip.jam_keluar DESC LIMIT 50`,
+      [u.id],
+    )
+    : [];
+  const kartuWali = belumDiketahui.length
+    ? `<div class="card"><h2>Izin murid kelas Anda — belum Anda ketahui (${belumDiketahui.length})</h2>
+      ${belumDiketahui.map((r: any) => barisIzinHtml(u, r, '/izin-pulang')).join('')}</div>`
+    : '';
+
+  const daftar = await q<Row>(
+    `SELECT ${PILIH_IZIN} ${GABUNG_IZIN}
+     WHERE ip.tanggal = ? ${kelasId ? 'AND m.kelas_id = ?' : ''}
+     ORDER BY ip.jam_keluar, m.nama`,
+    kelasId ? [tanggal, kelasId] : [tanggal],
+  );
+  const body = `<h1>Izin Pulang</h1>
+  <p class="muted">Izin Meninggalkan Sekolah: murid yang sudah belajar lalu harus pulang lebih awal,
+  dicatat guru piket dan diketahui wali kelas.</p>
+  ${pesan ? `<div class="card"><p style="color:var(--ok)">${esc(pesan)}</p></div>` : ''}
+  ${kartuWali}
+  ${formBuat}
+  <div class="card"><h2>Daftar izin ${esc(tanggalIndonesia(tanggal))}</h2>
+  <form method="get" action="/izin-pulang"><div class="row">
+  <div><label>Tanggal</label><input type="date" name="tanggal" value="${esc(tanggal)}"></div>
+  <div><label>Kelas</label><select name="kelasId"><option value="">Semua kelas</option>
+  ${kelasList.map((k: any) => `<option value="${k.id}" ${Number(k.id) === kelasId ? 'selected' : ''}>${esc(k.nama)}</option>`).join('')}
+  </select></div></div>
+  <div style="margin-top:10px"><button class="btn ghost">Tampilkan riwayat</button></div></form>
+  ${daftar.map((r: any) => barisIzinHtml(u, r, `/izin-pulang?tanggal=${tanggal}`)).join('') ||
+    '<p class="muted">Tidak ada izin pulang pada tanggal/kelas ini.</p>'}
+  </div>`;
+  return new Response(layout('Izin Pulang', u, body), {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  });
+});
+
+app.post('/izin-pulang', async ({ user, body, set }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'GURU' && u.peran !== 'ADMIN') {
+    return new Response('Hanya guru atau admin', { status: 403 });
+  }
+  const b = body as Record<string, string>;
+  const hasil = validasiFormIzin(b);
+  if (!hasil.ok) return halamanPesanIzin(u, 'Izin Pulang', hasil.galat);
+  if (!(await isPiketOnDuty(u, hasil.form.tanggal))) {
+    return halamanPesanIzin(
+      u, 'Izin Pulang',
+      `Hanya guru piket bertugas tanggal ${hasil.form.tanggal} atau admin yang boleh mencatat izin pulang.`,
+      403,
+    );
+  }
+  try {
+    const simpan = await simpanIzinPulang(u, hasil.form, null, b.konfirmasi_bentrok === '1');
+    if ('bentrok' in simpan) {
+      const murid = await q1<Row>('SELECT nama FROM murid WHERE id = ?', [hasil.form.muridId]);
+      return halamanBentrokIzin(u, b, simpan.bentrok, '/izin-pulang', murid?.nama || '');
+    }
+    set.headers.location = `/izin-pulang?tanggal=${hasil.form.tanggal}&pesan=${encodeURIComponent(simpan.pesan)}`;
+    set.status = 302;
+    return '';
+  } catch (e: any) {
+    if (e?.message === 'MURID_TIDAK_DITEMUKAN') return halamanPesanIzin(u, 'Izin Pulang', 'Murid tidak ditemukan.', 404);
+    if (e?.message === 'IZIN_GANDA') {
+      return halamanPesanIzin(u, 'Izin Pulang', 'Murid itu sudah punya izin pulang aktif pada tanggal tersebut. Edit izin yang sudah ada bila ada yang salah.');
+    }
+    throw e;
+  }
+});
+
+app.get('/izin-pulang/:id/edit', async ({ user, params }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'GURU' && u.peran !== 'ADMIN') {
+    return new Response('Hanya guru atau admin', { status: 403 });
+  }
+  const r = await ambilIzin(Number(params.id));
+  if (!r) return halamanPesanIzin(u, 'Izin Pulang', 'Izin tidak ditemukan.', 404);
+  if (r.status === 'DIBATALKAN') {
+    return halamanPesanIzin(u, 'Izin Pulang', 'Izin yang sudah dibatalkan tidak bisa diedit.');
+  }
+  const body = `<h1>Edit Izin Pulang</h1><div class="card">
+  <p><b>${esc(r.murid_nama)}</b> · NIS ${esc(r.nis)} · Kelas ${esc(r.kelas_nama)}
+  · Wali kelas: <b>${esc(r.wali_nama || 'belum ada')}</b>
+  ${r.wali_diketahui_at ? '· <span class="pill ok">Sudah diketahui wali</span>' : ''}</p>
+  <form method="post" action="/izin-pulang/${r.id}/edit">
+  <input type="hidden" name="muridId" value="${r.murid_id}">
+  <div class="row">
+  <div><label>Tanggal</label><input type="date" name="tanggal" value="${esc(tanggalStr(r.tanggal))}" required></div>
+  <div><label>Jam keluar</label><input type="time" name="jam_keluar" value="${esc(String(r.jam_keluar).slice(0, 5))}" required></div>
+  <div><label>Kategori</label><select name="kategori" required>
+    ${KATEGORI_IZIN.map((k) => `<option value="${k}" ${r.kategori === k ? 'selected' : ''}>${LABEL_KATEGORI[k]}</option>`).join('')}
+  </select></div></div>
+  <label>Alasan rinci</label><input name="alasan" value="${esc(r.alasan)}" required>
+  <div class="row">
+  <div><label>Tujuan</label><input name="tujuan" value="${esc(r.tujuan || '')}"></div>
+  <div><label>Dijemput oleh (nama)</label><input name="penjemput_nama" value="${esc(r.penjemput_nama || '')}"></div>
+  <div><label>Hubungan dengan murid</label><input name="penjemput_hubungan" value="${esc(r.penjemput_hubungan || '')}"></div>
+  </div>
+  ${r.wali_diketahui_at ? '' : `<label class="check"><input type="checkbox" name="wali_diketahui" value="1">
+  <span>Wali kelas sudah diberi tahu (diketahui wali kelas)</span></label>`}
+  <div class="row" style="margin-top:12px"><button class="btn">Simpan Perubahan</button>
+  <a class="btn ghost" href="/izin-pulang?tanggal=${esc(tanggalStr(r.tanggal))}">Kembali</a></div>
+  </form></div>`;
+  return new Response(layout('Izin Pulang', u, body), {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  });
+});
+
+app.post('/izin-pulang/:id/edit', async ({ user, params, body, set }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'GURU' && u.peran !== 'ADMIN') {
+    return new Response('Hanya guru atau admin', { status: 403 });
+  }
+  const lama = await ambilIzin(Number(params.id));
+  if (!lama) return halamanPesanIzin(u, 'Izin Pulang', 'Izin tidak ditemukan.', 404);
+  if (lama.status === 'DIBATALKAN') {
+    return halamanPesanIzin(u, 'Izin Pulang', 'Izin yang sudah dibatalkan tidak bisa diedit.');
+  }
+  const b: Record<string, string> = { ...(body as Record<string, string>), muridId: String(lama.murid_id) };
+  const hasil = validasiFormIzin(b);
+  if (!hasil.ok) return halamanPesanIzin(u, 'Izin Pulang', hasil.galat);
+  if (!(await isPiketOnDuty(u, hasil.form.tanggal))) {
+    return halamanPesanIzin(
+      u, 'Izin Pulang',
+      `Hanya guru piket bertugas tanggal ${hasil.form.tanggal} atau admin yang boleh mengedit izin pulang.`,
+      403,
+    );
+  }
+  try {
+    const simpan = await simpanIzinPulang(u, hasil.form, lama, b.konfirmasi_bentrok === '1');
+    if ('bentrok' in simpan) {
+      return halamanBentrokIzin(u, b, simpan.bentrok, `/izin-pulang/${lama.id}/edit`, lama.murid_nama);
+    }
+    set.headers.location = `/izin-pulang?tanggal=${hasil.form.tanggal}&pesan=${encodeURIComponent(simpan.pesan)}`;
+    set.status = 302;
+    return '';
+  } catch (e: any) {
+    if (e?.message === 'IZIN_GANDA') {
+      return halamanPesanIzin(u, 'Izin Pulang', 'Murid itu sudah punya izin pulang aktif lain pada tanggal tersebut.');
+    }
+    throw e;
+  }
+});
+
+app.post('/izin-pulang/:id/batal', async ({ user, params, body, set }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'GURU' && u.peran !== 'ADMIN') {
+    return new Response('Hanya guru atau admin', { status: 403 });
+  }
+  const r = await ambilIzin(Number(params.id));
+  if (!r) return halamanPesanIzin(u, 'Izin Pulang', 'Izin tidak ditemukan.', 404);
+  if (r.status === 'DIBATALKAN') {
+    return halamanPesanIzin(u, 'Izin Pulang', 'Izin ini sudah dibatalkan.');
+  }
+  const tanggal = tanggalStr(r.tanggal);
+  if (!(await isPiketOnDuty(u, tanggal))) {
+    return halamanPesanIzin(
+      u, 'Izin Pulang',
+      `Hanya guru piket bertugas tanggal ${tanggal} atau admin yang boleh membatalkan izin pulang.`,
+      403,
+    );
+  }
+  const alasanBatal = String((body as any).alasan_batal || '').trim().slice(0, 255);
+  if (!alasanBatal) return halamanPesanIzin(u, 'Izin Pulang', 'Alasan pembatalan wajib diisi.');
+  await q(
+    `UPDATE izin_pulang SET status = 'DIBATALKAN', dibatalkan_oleh = ?,
+       dibatalkan_at = NOW(), alasan_batal = ? WHERE id = ?`,
+    [u.id, alasanBatal, r.id],
+  );
+  await logAktivitas(u.id, 'batal_izin_pulang', 'izin_pulang', Number(r.id),
+    { status: 'AKTIF' }, { status: 'DIBATALKAN', alasanBatal });
+  set.headers.location = `/izin-pulang?tanggal=${tanggal}&pesan=${encodeURIComponent(
+    `Izin pulang ${r.murid_nama} dibatalkan: ${alasanBatal}. Status absensinya tidak diubah.`,
+  )}`;
+  set.status = 302;
+  return '';
+});
+
+app.post('/izin-pulang/:id/diketahui', async ({ user, params, body, set }) => {
+  const u = needLogin(user);
+  const r = await ambilIzin(Number(params.id));
+  if (!r) return halamanPesanIzin(u, 'Izin Pulang', 'Izin tidak ditemukan.', 404);
+  const boleh = u.peran === 'ADMIN' ||
+    (u.peran === 'GURU' && r.wali_kelas_id && Number(r.wali_kelas_id) === u.id);
+  if (!boleh) {
+    return halamanPesanIzin(
+      u, 'Izin Pulang',
+      'Hanya wali kelas murid itu (atau admin) yang boleh menandai sudah mengetahui.',
+      403,
+    );
+  }
+  if (!r.wali_diketahui_at && r.status === 'AKTIF') {
+    await q(
+      'UPDATE izin_pulang SET wali_diketahui_oleh = ?, wali_diketahui_at = NOW() WHERE id = ?',
+      [r.wali_kelas_id || u.id, r.id],
+    );
+    await logAktivitas(u.id, 'wali_diketahui_izin_pulang', 'izin_pulang', Number(r.id),
+      { waliDiketahui: false }, { waliDiketahui: true, oleh: u.nama });
+  }
+  const kembali = String((body as any).kembali || '');
+  set.headers.location = kembali === '/' || kembali.startsWith('/izin-pulang')
+    ? kembali
+    : `/izin-pulang?tanggal=${tanggalStr(r.tanggal)}`;
+  set.status = 302;
+  return '';
+});
+
+app.get('/izin-pulang/:id/cetak', async ({ user, params }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'GURU' && u.peran !== 'ADMIN') {
+    return new Response('Hanya guru atau admin', { status: 403 });
+  }
+  const r = await ambilIzin(Number(params.id));
+  if (!r) return halamanPesanIzin(u, 'Izin Pulang', 'Izin tidak ditemukan.', 404);
+  const kop = await getSetting('teks_kop_cetak', 'SMPN 1 Punggur — Lampung Tengah');
+  const namaSekolah = await getSetting('nama_sekolah', 'SMPN 1 Punggur');
+  const tanggal = tanggalStr(r.tanggal);
+  const baris = (label: string, nilai: string) =>
+    `<tr><td style="width:190px;color:#444">${esc(label)}</td><td><b>${esc(nilai)}</b></td></tr>`;
+  const body = `<div class="card surat-izin" style="background:#fff;color:#111;max-width:760px;margin:0 auto">
+  <div style="text-align:center;border-bottom:3px double #111;padding-bottom:10px;margin-bottom:14px">
+  <div style="font-size:19px;font-weight:800">${esc(kop)}</div>
+  <div style="font-size:15px">Surat Izin Meninggalkan Sekolah</div></div>
+  ${r.status === 'DIBATALKAN' ? '<p style="color:#b91c1c"><b>DIBATALKAN</b> — surat ini tidak berlaku.</p>' : ''}
+  <p>Murid berikut diizinkan meninggalkan sekolah sebelum jam pulang:</p>
+  <table>
+  ${baris('Nama murid', r.murid_nama)}
+  ${baris('NIS', r.nis)}
+  ${baris('Kelas', r.kelas_nama)}
+  ${baris('Tanggal', tanggalIndonesia(tanggal))}
+  ${baris('Jam keluar', String(r.jam_keluar).slice(0, 5) + ' WIB')}
+  ${baris('Kategori', LABEL_KATEGORI[r.kategori as keyof typeof LABEL_KATEGORI] || r.kategori)}
+  ${baris('Alasan', r.alasan)}
+  ${baris('Tujuan', r.tujuan || '—')}
+  ${baris('Dijemput oleh', r.penjemput_nama
+    ? `${r.penjemput_nama}${r.penjemput_hubungan ? ' (' + r.penjemput_hubungan + ')' : ''}`
+    : '— (berangkat sendiri)')}
+  ${baris('Wali kelas', r.wali_nama || '—')}
+  ${baris('Diketahui wali kelas', r.wali_diketahui_at ? 'Sudah' : 'Belum')}
+  </table>
+  <p style="margin-top:12px">Murid tetap tercatat <b>Hadir</b> pada absensi harian tanggal tersebut.</p>
+  <div class="row" style="margin-top:28px;align-items:flex-start">
+  <div style="text-align:center">Guru piket pencatat,<br><br><br><br><b>${esc(r.piket_nama || '—')}</b></div>
+  <div style="text-align:center">Wali kelas,<br><br><br><br><b>${esc(r.wali_nama || '—')}</b></div>
+  </div>
+  <p class="muted" style="margin-top:18px">${esc(namaSekolah)} · Izin pulang #${r.id} · dicetak dari GezyPiket</p>
+  </div>
+  <p class="noprint" style="text-align:center"><button class="btn" onclick="window.print()">🖨 Cetak Surat Izin</button>
+  <a class="btn ghost" href="/izin-pulang?tanggal=${esc(tanggal)}">Kembali ke Izin Pulang</a></p>`;
+  return new Response(layout('Surat Izin Pulang', u, body), {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  });
 });
 
 // ---------- Admin: landing + sub-menu ----------
@@ -1832,8 +2448,12 @@ app.get('/saya', async ({ user }) => {
   if (!murid) return new Response(layout('Kehadiran Saya', u, '<div class="card"><p>Akun Anda belum terhubung ke data murid. Minta admin menghubungkannya.</p></div>'), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
   const bulan = todayStr().slice(0, 7);
   const rows = await q<Row>(
-    `SELECT s.tanggal, kh.status, kh.jam_hadir FROM kehadiran kh
+    `SELECT s.tanggal, kh.status, kh.jam_hadir,
+           ip.jam_keluar AS izin_jam, ip.kategori AS izin_kategori
+     FROM kehadiran kh
      JOIN sesi_absensi s ON s.id = kh.sesi_id
+     LEFT JOIN izin_pulang ip ON ip.murid_id = kh.murid_id
+       AND ip.tanggal = s.tanggal AND ip.status = 'AKTIF'
      WHERE kh.murid_id = ? AND DATE_FORMAT(s.tanggal, '%Y-%m') = ?
      ORDER BY s.tanggal DESC, s.jadwal_id IS NOT NULL`,
     [murid.id, bulan],
@@ -1842,7 +2462,7 @@ app.get('/saya', async ({ user }) => {
   const body = `<h1>Kehadiran Saya</h1><div class="card"><p><b>${esc(murid.nama)}</b> · ${esc(murid.nis)} · Kelas ${esc(murid.kelas)}</p>
   <p>Kartu QR: ${kartu ? `<span class="pill ${kartu.status === 'AKTIF' ? 'ok' : 'bad'}">${esc(kartu.status)}</span>` : 'Belum diterbitkan'}</p></div>
   <div class="card"><h2>Kehadiran harian bulan ${esc(bulan)}</h2>
-  <table><tr><th>Tanggal</th><th>Status</th><th>Jam hadir</th></tr>${rows.map((r: any) => `<tr><td>${esc(String(r.tanggal).slice(0, 10))}</td><td>${esc(r.status)}</td><td>${r.jam_hadir ? esc(String(r.jam_hadir).slice(0, 5)) : '—'}</td></tr>`).join('') || '<tr><td colspan="3">Belum ada data bulan ini.</td></tr>'}</table>
+  <table><tr><th>Tanggal</th><th>Status</th><th>Jam hadir</th></tr>${rows.map((r: any) => `<tr><td>${esc(String(r.tanggal).slice(0, 10))}</td><td>${esc(r.status)}${r.izin_jam ? `<br><span class="pill warn">${esc(catatanIzinPulang(String(r.izin_jam), r.izin_kategori))}</span>` : ''}</td><td>${r.jam_hadir ? esc(String(r.jam_hadir).slice(0, 5)) : '—'}</td></tr>`).join('') || '<tr><td colspan="3">Belum ada data bulan ini.</td></tr>'}</table>
   <p class="muted">Kehadiran per jam pelajaran dapat dilihat di GezyTeach.</p></div>`;
   return new Response(layout('Kehadiran Saya', u, body), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
 });
@@ -1858,14 +2478,18 @@ app.get('/anak', async ({ user }) => {
   let isi = '';
   for (const a of anak) {
     const rows = await q<Row>(
-      `SELECT s.tanggal, kh.status, kh.jam_hadir FROM kehadiran kh
+      `SELECT s.tanggal, kh.status, kh.jam_hadir,
+             ip.jam_keluar AS izin_jam, ip.kategori AS izin_kategori
+       FROM kehadiran kh
        JOIN sesi_absensi s ON s.id = kh.sesi_id
+       LEFT JOIN izin_pulang ip ON ip.murid_id = kh.murid_id
+         AND ip.tanggal = s.tanggal AND ip.status = 'AKTIF'
        WHERE kh.murid_id = ? AND DATE_FORMAT(s.tanggal, '%Y-%m') = ?
        ORDER BY s.tanggal DESC, s.jadwal_id IS NOT NULL`,
       [a.id, bulan],
     );
     isi += `<div class="card"><h2>${esc(a.nama)} · ${esc(a.kelas)}</h2>
-    <table><tr><th>Tanggal</th><th>Status</th><th>Jam hadir</th></tr>${rows.map((r: any) => `<tr><td>${esc(String(r.tanggal).slice(0, 10))}</td><td>${esc(r.status)}</td><td>${r.jam_hadir ? esc(String(r.jam_hadir).slice(0, 5)) : '—'}</td></tr>`).join('') || '<tr><td colspan="3">Belum ada data bulan ini.</td></tr>'}</table>
+    <table><tr><th>Tanggal</th><th>Status</th><th>Jam hadir</th></tr>${rows.map((r: any) => `<tr><td>${esc(String(r.tanggal).slice(0, 10))}</td><td>${esc(r.status)}${r.izin_jam ? `<br><span class="pill warn">${esc(catatanIzinPulang(String(r.izin_jam), r.izin_kategori))}</span>` : ''}</td><td>${r.jam_hadir ? esc(String(r.jam_hadir).slice(0, 5)) : '—'}</td></tr>`).join('') || '<tr><td colspan="3">Belum ada data bulan ini.</td></tr>'}</table>
     <p class="muted">Kehadiran harian sekolah. Kehadiran per jam pelajaran ada di GezyTeach.</p></div>`;
   }
   return new Response(layout('Anak Saya', u, `<h1>Anak Saya</h1>${isi || '<div class="card"><p>Belum ada anak yang terhubung dengan akun ini.</p></div>'}`), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });

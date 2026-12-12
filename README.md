@@ -43,14 +43,16 @@ Fase 1 — MVP: login 4 peran, portal lihat-saja murid/ortu, master murid/kelas 
 impor CSV, kartu QR, sesi, scan daring + antrean luring, halaman manual guru piket,
 status awal Belum absen (bukan Alpa), daftar Belum Absen pagi, rekap + cetak.
 
-Fase 2 (belum dibangun): izin pulang awal, rekap bulanan + ekspor Excel, laporan
+Fase 2 (belum dibangun): rekap bulanan + ekspor Excel, laporan
 harian kirim WA/Telegram, kunci sesi, backup/restore JSON.
 Fase 3: SSO GezyLogin SELESAI di 1.1.0 (lihat bagian SSO di bawah);
 sinkronisasi data master SELESAI di 1.2.0 (lihat bagian Sinkronisasi);
 sub-menu Admin + impor CSV jadwal piket SELESAI di 1.3.0;
 **absensi harian per kelas SELESAI di 1.4.0** (jadwal pelajaran
 dicabut dari GezyPiket, milik GezyTeach; lihat bagian Absensi harian);
-**absensi manual halaman kelas H/S/I/A default H SELESAI di 1.5.0**.
+**absensi manual halaman kelas H/S/I/A default H SELESAI di 1.5.0**;
+**izin meninggalkan sekolah SELESAI di 1.6.0** (lihat bagian
+Izin Meninggalkan Sekolah).
 
 ## SSO GezyLogin (1.1.0)
 
@@ -185,6 +187,52 @@ Cara kerja:
 - **Rekap**: per kelas + rentang tanggal, hitungan
   Hadir/Terlambat/Sakit/Izin/Alpa/Belum per murid, unduh CSV, cetak.
   Portal murid/ortu: riwayat kehadiran harian bulan berjalan.
+
+## Izin Meninggalkan Sekolah (1.6.0)
+
+Tugas guru piket: murid yang sudah belajar lalu harus meninggalkan
+sekolah sebelum jam pulang — misalnya sakit perut dan harus ke RS,
+atau dijemput orang tua karena kepentingan keluarga mendadak —
+dicatat di menu **Izin Pulang** oleh guru piket bertugas, diketahui
+wali kelas (migrasi 007 memperluas tabel `izin_pulang` lama).
+
+Cara kerja:
+
+- **Form buat izin**: pilih kelas lalu murid, atau cari nama/NIS
+  (label pilihan memuat NIS + kelas + status absensi hari itu supaya
+  tidak salah orang); tanggal + jam keluar (bawaan sekarang WIB);
+  kategori **Sakit / Kepentingan keluarga / Lainnya**; alasan rinci;
+  tujuan (RS/rumah, teks bebas); dijemput oleh nama + hubungan
+  (boleh kosong bila berangkat sendiri, dengan peringatan saat
+  disimpan); wali kelas tampil otomatis dari kelas murid. Centang
+  **wali kelas sudah diberi tahu** bila memang sudah.
+- **Diketahui wali kelas**: izin tetap sah tercatat walau wali belum
+  mengonfirmasi — kasus darurat tidak menunggu. Wali melihat izin
+  murid kelasnya yang belum ia ketahui di Beranda dan halaman Izin
+  Pulang, lalu menekan **Sudah mengetahui** (tercatat siapa + kapan).
+- **Hubungan dengan absensi harian**: murid yang izin pulang **tetap
+  Hadir/Terlambat** hari itu — ia sudah belajar; izin pulang bukan
+  status Sakit/Izin. Bila statusnya masih Belum Absen, form
+  memperingatkan dan mencatatnya **Hadir** (manual piket) karena
+  terbukti ada di sekolah. Bila statusnya Sakit/Izin/Alpa, itu
+  bentrok: piket diminta memeriksa dulu dan status absensinya tidak
+  ditimpa diam-diam. Catatan "izin pulang jam HH:MM (kategori)"
+  tampil di Absensi Siswa, Rekap (kolom Izin pulang), Beranda, dan
+  portal murid/ortu.
+- **Surat izin cetak** per izin (tombol Cetak surat): berkop sekolah
+  (`teks_kop_cetak`/`nama_sekolah`), nama/NIS/kelas murid,
+  tanggal+jam keluar, kategori+alasan, tujuan, penjemput, guru
+  piket pencatat, wali kelas (diketahui/belum), ruang tanda tangan
+  piket + wali — surat jalan untuk gerbang/penjemput.
+- **Edit** izin aktif dan **batalkan dengan alasan** oleh guru piket
+  bertugas tanggal itu atau admin; izin batal tetap tampil di
+  riwayat berstatus Dibatalkan, tidak dihapus, status absensi tidak
+  diubah. Satu murid satu izin aktif per tanggal. Semua mutasi
+  tercatat di log aktivitas.
+- **Wewenang**: buat/edit/batal hanya guru piket bertugas tanggal
+  izin + admin; konfirmasi diketahui hanya wali kelas murid itu
+  atau admin; guru lain melihat daftar; murid/ortu hanya melihat
+  izin dirinya/anaknya di portal.
 
 ## Menu Admin + impor jadwal piket
 

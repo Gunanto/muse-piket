@@ -4,7 +4,7 @@ import { esc, type Row } from './db';
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.6.0';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -97,6 +97,7 @@ const IKON: Record<string, string> = {
   beranda: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
   scan: '<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
   absensi: '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M9 13l2 2 4-4"/>',
+  'izin-pulang': '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
   rekap: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
   kartu: '<rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/>',
   admin: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
@@ -126,6 +127,7 @@ function menuUntuk(user: Row | null): MenuItem[] {
     m.push(
       { kunci: 'scan', label: 'Scan', href: '/scan' },
       { kunci: 'absensi', label: 'Absensi Siswa', href: '/absensi' },
+      { kunci: 'izin-pulang', label: 'Izin Pulang', href: '/izin-pulang' },
       { kunci: 'rekap', label: 'Rekap', href: '/rekap' },
       { kunci: 'kartu', label: 'Kartu QR', href: '/kartu' },
     );
@@ -144,6 +146,7 @@ function kunciAktif(title: string): string {
   if (title === 'Beranda') return 'beranda';
   if (title === 'Scan QR') return 'scan';
   if (title === 'Absensi Siswa') return 'absensi';
+  if (title === 'Izin Pulang' || title === 'Surat Izin Pulang') return 'izin-pulang';
   if (title === 'Rekap') return 'rekap';
   if (title === 'Kartu QR' || title === 'Kartu diterbitkan' || title === 'Cetak Kartu') return 'kartu';
   if ([
@@ -239,10 +242,36 @@ export function dashboardPage(user: Row, data: any): string {
   ${data.kelasWali.map((k: any) => `<tr><td>${esc(k.kelas)}</td><td>${k.belum}</td><td>${k.hadir + k.terlambat}</td><td>${k.sakit}/${k.izin}/${k.alpa}</td><td><a href="/absensi?kelasId=${k.kelas_id}&filter=belum">Absensi</a> · <a href="/rekap?kelasId=${k.kelas_id}">Rekap</a></td></tr>`).join('')}
   </table></div>`
     : '';
+  const labelKategori: Record<string, string> = {
+    SAKIT: 'Sakit', KEPENTINGAN_KELUARGA: 'Kepentingan keluarga', LAINNYA: 'Lainnya',
+  };
+  const izinHariIni = Array.isArray(data.izinHariIni)
+    ? `<div class="card"><h2>Izin pulang hari ini (${data.izinHariIni.length})</h2>
+  ${data.izinHariIni.length
+    ? `<table><tr><th>Murid</th><th>Kelas</th><th>Jam keluar</th><th>Kategori</th><th>Wali</th></tr>
+  ${data.izinHariIni.map((r: any) => `<tr><td>${esc(r.murid_nama)}</td><td>${esc(r.kelas_nama)}</td><td>${esc(String(r.jam_keluar).slice(0, 5))}</td><td>${esc(labelKategori[r.kategori] || r.kategori)}</td><td>${r.wali_diketahui_at ? '<span class="pill ok">Diketahui</span>' : '<span class="pill warn">Belum diketahui</span>'}</td></tr>`).join('')}
+  </table>`
+    : '<p class="muted">Belum ada izin pulang hari ini.</p>'}
+  <p style="margin-top:10px"><a class="btn" href="/izin-pulang">Buka Izin Pulang</a></p></div>`
+    : '';
+  const izinWali = Array.isArray(data.izinWaliBelumDiketahui) && data.izinWaliBelumDiketahui.length
+    ? `<div class="card"><h2>Izin pulang murid kelas Anda — belum Anda ketahui (${data.izinWaliBelumDiketahui.length})</h2>
+  ${data.izinWaliBelumDiketahui.map((r: any) => `<div class="murid-absen"><div class="identitas">
+    <b>${esc(r.murid_nama)}</b> <span class="pill warn">Belum diketahui wali</span><br>
+    <span class="muted">${esc(r.nis)} · Kelas ${esc(r.kelas_nama)} · ${esc(String(r.tanggal).slice(0, 10))}
+    jam ${esc(String(r.jam_keluar).slice(0, 5))} · ${esc(labelKategori[r.kategori] || r.kategori)}</span><br>
+    ${esc(r.alasan)}</div>
+    <form method="post" action="/izin-pulang/${r.id}/diketahui" style="flex:none">
+    <input type="hidden" name="kembali" value="/">
+    <button class="btn ok">Sudah mengetahui</button></form></div>`).join('')}
+  <p style="margin-top:10px"><a href="/izin-pulang">Lihat semua izin pulang</a></p></div>`
+    : '';
   return `<div class="card"><h1>Halo, ${esc(user.nama)}</h1><p class="muted">${kartu[user.peran] || ''}</p></div>
   ${data.piketHariIni ? `<div class="card"><h2>${data.piketCadangan ? 'Anda piket cadangan hari ini (admin)' : 'Anda piket hari ini'}</h2><p>Buka <a href="/absensi">Absensi Siswa</a> untuk absensi manual halaman kelas (tandai H/S/I/A, bawaan H) dan daftar Belum Absen.</p></div>` : ''}
   ${data.belumAbsen !== undefined ? `<div class="card"><h2>Belum absen hari ini</h2><p class="big">${data.belumAbsen}</p><p class="muted">murid aktif belum berstatus akhir hari ini (bukan Alpa). Status akhir diputuskan guru piket bertugas.</p><a class="btn" href="/absensi?filter=belum">Buka Absensi Siswa</a></div>` : ''}
   ${ringkasan}
+  ${izinWali}
+  ${izinHariIni}
   ${kelasWali}
   ${data.hariIni ? `<div class="card"><h2>Kehadiran Anda hari ini</h2><p>${esc(data.hariIni)}</p><p class="muted">Kehadiran per jam pelajaran ada di GezyTeach.</p></div>` : ''}`;
 }
