@@ -56,7 +56,9 @@ Izin Meninggalkan Sekolah);
 **kirim WA per murid "Perlu Dihubungi" SELESAI di 1.7.0** (lihat
 bagian Perlu Dihubungi);
 **sapaan Beranda + status piket SELESAI di 1.8.0** (lihat bagian
-Sapaan Beranda).
+Sapaan Beranda);
+**pengalih aplikasi di header SELESAI di 1.9.0** (lihat bagian
+Pengalih aplikasi).
 
 ## SSO GezyLogin (1.1.0)
 
@@ -143,6 +145,26 @@ Tanpa `GEZYLOGIN_CLIENT_SECRET`, halaman Sinkronisasi menampilkan
 status belum dikonfigurasi beserta petunjuk di atas. Seed GezyLogin
 tidak menimpa `client_type`/`client_secret` klien, jadi konfigurasi
 confidential aman dari `bun seed.ts` berikutnya.
+
+## Pengalih aplikasi di header (1.9.0)
+
+Tombol ikon grid **Aplikasi** di header semua halaman login membuka
+panel daftar aplikasi Gezy yang boleh dibuka pengguna ini (ikon +
+nama, urut `sort_order`); GezyPiket ditandai **Di sini** dan tidak
+diklik, aplikasi lain mengarah ke `href`-nya (jalur SSO aplikasi
+itu). Daftar diambil **server-side** dari GezyLogin
+`GET /api/directory/users/:sub/apps` dengan token
+`client_credentials` scope `directory:read` — pola dan secret yang
+sama dengan sinkronisasi (`GEZYLOGIN_CLIENT_SECRET`), cache 5 menit
+per pengguna. Peramban hanya menerima nama+ikon+href dari endpoint
+lokal `GET /api/aplikasi`; secret/token tidak pernah keluar.
+
+Bila daftar gagal diambil (pusat mati, endpoint belum terpasang,
+secret kosong) atau pengguna lokal tidak punya `gezylogin_sub`,
+panel hanya menampilkan tautan **Portal GezyLogin**
+(`https://sso.pakgun.web.id/portal`) — halaman tidak rusak dan
+tidak menunggu pusat (panel dimuat malas saat pertama dibuka,
+timeout 5 detik). Tidak ada migrasi; deploy cukup pull + restart.
 
 ## Sapaan Beranda + status piket (1.8.0)
 

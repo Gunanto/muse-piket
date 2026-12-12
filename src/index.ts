@@ -32,6 +32,7 @@ import {
   tautanWaMe, jenisHubungiValid, LABEL_JENIS_HUBUNGI, type JenisHubungi,
 } from './wa';
 import { sapaanBeranda } from './sapaan';
+import { ambilDaftarAplikasi } from './aplikasi';
 
 const PORT = Number(process.env.PORT || 3106);
 const loginAttempts = new Map<string, { n: number; until: number }>();
@@ -539,6 +540,29 @@ app.post('/api/auth/logout', async ({ cookie }) => {
   if (token) await destroySession(token);
   (cookie as any).sesi.remove();
   return json({ ok: true });
+});
+
+// ---------- Pengalih aplikasi header (1.9.0) ----------
+// Daftar aplikasi Gezy untuk pengguna login, diambil server-side
+// dari GezyLogin (client_credentials directory:read, pola sync).
+// Peramban hanya menerima nama+ikon+href; secret/token tidak pernah
+// keluar. Gagal ambil / pengguna lokal tanpa sub -> apps kosong,
+// panel hanya menampilkan tautan Portal GezyLogin.
+app.get('/api/aplikasi', async ({ user, set }) => {
+  const u = needLogin(user);
+  const daftar = await ambilDaftarAplikasi(u);
+  set.headers['cache-control'] = 'private, no-store';
+  return json({
+    ok: true,
+    portal: daftar.portal,
+    apps: daftar.apps.map((a) => ({
+      client_id: a.clientId,
+      name: a.nama,
+      icon: a.ikon,
+      href: a.href,
+      di_sini: a.diSini,
+    })),
+  });
 });
 
 app.get('/logout', async ({ cookie, set }) => {

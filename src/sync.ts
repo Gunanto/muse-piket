@@ -99,7 +99,9 @@ function isTimeoutError(e: unknown): boolean {
   return e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError');
 }
 
-async function requestToken(cfg: DirectoryConfig, fetchFn: FetchFn): Promise<string> {
+// Diekspor untuk pengalih aplikasi header (1.9.0, src/aplikasi.ts):
+// pola token client_credentials yang sama persis dengan sinkronisasi.
+export async function requestToken(cfg: DirectoryConfig, fetchFn: FetchFn): Promise<string> {
   if (!cfg.clientSecret) {
     throw new SyncError(
       'Sinkronisasi belum dikonfigurasi: GEZYLOGIN_CLIENT_SECRET kosong. ' +
@@ -137,7 +139,7 @@ async function requestToken(cfg: DirectoryConfig, fetchFn: FetchFn): Promise<str
   return String(body.access_token);
 }
 
-async function directoryGet(
+export async function directoryGet(
   cfg: DirectoryConfig,
   token: string,
   path: string,

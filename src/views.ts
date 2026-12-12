@@ -1,10 +1,11 @@
 import { esc, type Row } from './db';
+import { ssoConfig } from './sso';
 
 // Aturan versioning (semver): patch untuk perbaikan, minor untuk fitur
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.8.0';
+export const APP_VERSION = '1.9.0';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -28,11 +29,25 @@ a{color:var(--accent2)}button,input,select,textarea{font:inherit;color:var(--tex
 .topbar{position:sticky;top:0;z-index:15;display:flex;align-items:center;gap:6px;background:var(--card);border-bottom:1px solid var(--line);padding:8px 16px}
 .top-kiri{flex:1;font-size:17px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .top-logo{display:none}
-.top-btn{background:none;border:0;color:var(--text);width:40px;height:40px;border-radius:10px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex:none;font-size:19px}
+.top-btn{background:none;border:0;color:var(--text);width:44px;height:44px;border-radius:10px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex:none;font-size:19px}
 .top-btn:hover{background:var(--card2)}
 .top-notif{position:relative;display:flex}
 .notif-panel{position:absolute;right:0;top:calc(100% + 8px);width:260px;max-width:80vw;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;box-shadow:0 8px 24px rgba(0,0,0,.35);z-index:30}
 .notif-panel p{margin:0}
+.top-aplikasi{position:relative;display:flex}
+.aplikasi-panel{position:absolute;right:0;top:calc(100% + 8px);width:308px;max-width:calc(100vw - 24px);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;box-shadow:0 8px 24px rgba(0,0,0,.35);z-index:30}
+.aplikasi-judul{font-size:13px;font-weight:700;color:var(--muted);margin:2px 4px 10px}
+.aplikasi-kisi{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.aplikasi-ubin{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 4px 10px;border-radius:12px;border:1px solid transparent;color:var(--text);text-decoration:none;text-align:center;min-height:44px}
+a.aplikasi-ubin:hover{background:var(--card2)}
+.aplikasi-ubin.di-sini{background:var(--card2);border-color:var(--accent)}
+.aplikasi-ikon{width:44px;height:44px;border-radius:12px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800;overflow:hidden;flex:none}
+.aplikasi-ikon img{width:100%;height:100%;object-fit:cover}
+.aplikasi-nama{font-size:13px;line-height:1.25;overflow-wrap:anywhere}
+.aplikasi-badge{font-size:11px;font-weight:700;color:var(--accent2)}
+.aplikasi-portal{display:block;margin-top:10px;padding:11px 12px;border-top:1px solid var(--line);color:var(--text);text-decoration:none;font-size:14px;text-align:center;min-height:44px}
+.aplikasi-portal:hover{background:var(--card2);border-radius:0 0 10px 10px}
+.aplikasi-status{margin:4px;color:var(--muted);font-size:14px;text-align:center;padding:10px 0}
 .bottombar{display:none}
 .tema-mengambang{position:fixed;right:16px;bottom:16px;z-index:20;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:999px;padding:10px 14px;cursor:pointer}
 .wrap{max-width:960px;margin:0 auto;padding:16px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
@@ -90,7 +105,11 @@ th{color:var(--muted);font-size:13px}
 .bottombar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--card);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom));justify-content:space-around;align-items:center}
 .bottom-link{display:flex;align-items:center;justify-content:center;flex:1;min-width:0;max-width:48px;height:44px;border-radius:12px;color:var(--muted);text-decoration:none}
 .bottom-link.on{background:var(--accent);color:#fff}
-.topbar{padding:8px 12px}.top-judul{display:none}.top-logo{display:inline}}
+.topbar{padding:8px 12px}.top-judul{display:none}.top-logo{display:inline}
+/* Panel aplikasi di HP: lembar selebar layar di bawah topbar —
+   tombol grid bukan tombol paling kanan, panel 308px yang menempel
+   ke tombol akan meluber keluar layar kiri. */
+.aplikasi-panel{position:fixed;left:12px;right:12px;width:auto;top:68px}}
 @media print{.sidebar,.topbar,.bottombar,.noprint,.footer,.tema-mengambang{display:none!important}.main{margin-left:0}body{background:#fff;color:#000}.card{border:1px solid #999;break-inside:avoid}}
 `;
 
@@ -107,6 +126,7 @@ const IKON: Record<string, string> = {
   anak: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   tema: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
   lonceng: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+  aplikasi: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/>',
   tautan: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
   sinkronisasi: '<polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
   keluar: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
@@ -182,9 +202,18 @@ export function layout(title: string, user: Row | null, body: string, extra = ''
     ? `<nav class="bottombar">${menu.map((m) => tautan(m, 'bottom-link', false)).join('')}<a class="bottom-link" href="/logout" aria-label="Keluar">${ikon('keluar')}</a></nav>`
     : `<button class="tema-mengambang noprint tema-ikon" onclick="toggleTema()" aria-label="Ganti tema">☀️</button>`;
   // Topbar: di atas kolom konten (kanan sidebar di laptop, selebar layar di HP).
-  // Kiri judul halaman (laptop) atau "GezyPiket" (HP); kanan ikon tema + lonceng.
+  // Kiri judul halaman (laptop) atau "GezyPiket" (HP); kanan pengalih
+  // aplikasi (1.9.0) + ikon tema + lonceng. Panel aplikasi dimuat
+  // malas dari /api/aplikasi saat pertama dibuka; sebelum/selain itu
+  // isinya hanya tautan Portal GezyLogin, jadi kegagalan pusat tidak
+  // pernah merusak halaman.
+  const portal = `${ssoConfig().baseUrl}/portal`;
   const topbar = user
     ? `<header class="topbar"><div class="top-kiri"><span class="top-judul">${esc(title || 'GezyPiket')}</span><span class="top-logo">GezyPiket</span></div>
+    <div class="top-aplikasi"><button class="top-btn" id="aplikasiBtn" onclick="toggleAplikasi(event)" aria-label="Aplikasi" aria-haspopup="true" aria-expanded="false">${ikon('aplikasi')}</button>
+    <div class="aplikasi-panel" id="aplikasiPanel" hidden><div class="aplikasi-judul">Aplikasi Gezy</div>
+    <div id="aplikasiIsi"><p class="aplikasi-status">Memuat aplikasi…</p></div>
+    <a class="aplikasi-portal" id="aplikasiPortal" href="${esc(portal)}">Portal GezyLogin</a></div></div>
     <button class="top-btn tema-ikon" onclick="toggleTema()" aria-label="Ganti tema">☀️</button>
     <div class="top-notif"><button class="top-btn" id="notifBtn" onclick="toggleNotifikasi(event)" aria-label="Notifikasi" aria-expanded="false">${ikon('lonceng')}</button>
     <div class="notif-panel" id="notifPanel" hidden><p class="muted">Belum ada notifikasi</p></div></div></header>`
@@ -203,7 +232,31 @@ segarkanIkonTema();
 function toggleTema(){var t=document.documentElement.getAttribute('data-theme')==='light'?'gelap':'light';document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark');try{localStorage.setItem('mp-tema',t)}catch(e){}segarkanIkonTema();}
 // Panel notifikasi: belum ada sistem notifikasi di belakangnya.
 function toggleNotifikasi(ev){if(ev)ev.stopPropagation();var p=document.getElementById('notifPanel');if(!p)return;var buka=p.hidden;p.hidden=!buka;var b=document.getElementById('notifBtn');if(b)b.setAttribute('aria-expanded',String(buka));}
-document.addEventListener('click',function(){var p=document.getElementById('notifPanel');if(p&&!p.hidden){p.hidden=true;var b=document.getElementById('notifBtn');if(b)b.setAttribute('aria-expanded','false');}});
+// Pengalih aplikasi (1.9.0): daftar diambil sekali dari /api/aplikasi
+// (server yang bicara ke GezyLogin; secret/token tidak ke peramban).
+// Gagal ambil -> panel tetap hanya tautan Portal GezyLogin.
+var aplikasiDimuat=false;
+function tutupAplikasi(){var p=document.getElementById('aplikasiPanel');if(p)p.hidden=true;var b=document.getElementById('aplikasiBtn');if(b)b.setAttribute('aria-expanded','false');}
+function toggleAplikasi(ev){if(ev)ev.stopPropagation();var p=document.getElementById('aplikasiPanel');if(!p)return;var buka=p.hidden;p.hidden=!buka;var b=document.getElementById('aplikasiBtn');if(b)b.setAttribute('aria-expanded',String(buka));if(buka)muatAplikasi();}
+function ubinAplikasi(a){var el=document.createElement(a.di_sini||!a.href?'div':'a');el.className='aplikasi-ubin'+(a.di_sini?' di-sini':'');if(el.tagName==='A')el.href=a.href;if(a.di_sini)el.setAttribute('aria-current','true');
+var ikon=document.createElement('span');ikon.className='aplikasi-ikon';
+if(a.icon&&/^https?:\\/\\//.test(a.icon)){var img=document.createElement('img');img.src=a.icon;img.alt='';img.loading='lazy';ikon.appendChild(img);}
+else ikon.textContent=a.icon||(a.name||'?').trim().charAt(0).toUpperCase();
+var nama=document.createElement('span');nama.className='aplikasi-nama';nama.textContent=a.name||'';
+el.appendChild(ikon);el.appendChild(nama);
+if(a.di_sini){var badge=document.createElement('span');badge.className='aplikasi-badge';badge.textContent='Di sini';el.appendChild(badge);}
+return el;}
+function muatAplikasi(){if(aplikasiDimuat)return;aplikasiDimuat=true;var isi=document.getElementById('aplikasiIsi');if(!isi)return;
+fetch('/api/aplikasi',{headers:{'Accept':'application/json'}}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json();}).then(function(d){
+var portal=document.getElementById('aplikasiPortal');if(portal&&d.portal)portal.href=d.portal;
+isi.textContent='';
+if(!d.apps||!d.apps.length){var s=document.createElement('p');s.className='aplikasi-status';s.textContent='Daftar aplikasi belum tersedia.';isi.appendChild(s);return;}
+var kisi=document.createElement('div');kisi.className='aplikasi-kisi';
+d.apps.forEach(function(a){kisi.appendChild(ubinAplikasi(a));});isi.appendChild(kisi);
+}).catch(function(){isi.textContent='';var s=document.createElement('p');s.className='aplikasi-status';s.textContent='Daftar aplikasi belum tersedia.';isi.appendChild(s);});}
+document.addEventListener('click',function(ev){var p=document.getElementById('notifPanel');if(p&&!p.hidden){p.hidden=true;var b=document.getElementById('notifBtn');if(b)b.setAttribute('aria-expanded','false');}
+var ap=document.getElementById('aplikasiPanel');if(ap&&!ap.hidden&&!ap.contains(ev.target))tutupAplikasi();});
+document.addEventListener('keydown',function(ev){if(ev.key==='Escape')tutupAplikasi();});
 </script>${extra}</body></html>`;
 }
 
