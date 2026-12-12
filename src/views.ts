@@ -4,7 +4,7 @@ import { esc, type Row } from './db';
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.6.0';
+export const APP_VERSION = '1.7.0';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -87,7 +87,7 @@ th{color:var(--muted);font-size:13px}
 .sidebar{display:none}
 .main{margin-left:0;padding-bottom:64px}
 .bottombar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--card);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom));justify-content:space-around;align-items:center}
-.bottom-link{display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;color:var(--muted);text-decoration:none}
+.bottom-link{display:flex;align-items:center;justify-content:center;flex:1;min-width:0;max-width:48px;height:44px;border-radius:12px;color:var(--muted);text-decoration:none}
 .bottom-link.on{background:var(--accent);color:#fff}
 .topbar{padding:8px 12px}.top-judul{display:none}.top-logo{display:inline}}
 @media print{.sidebar,.topbar,.bottombar,.noprint,.footer,.tema-mengambang{display:none!important}.main{margin-left:0}body{background:#fff;color:#000}.card{border:1px solid #999;break-inside:avoid}}
@@ -98,6 +98,7 @@ const IKON: Record<string, string> = {
   scan: '<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
   absensi: '<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M9 13l2 2 4-4"/>',
   'izin-pulang': '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+  'perlu-dihubungi': '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>',
   rekap: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
   kartu: '<rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/>',
   admin: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
@@ -128,6 +129,7 @@ function menuUntuk(user: Row | null): MenuItem[] {
       { kunci: 'scan', label: 'Scan', href: '/scan' },
       { kunci: 'absensi', label: 'Absensi Siswa', href: '/absensi' },
       { kunci: 'izin-pulang', label: 'Izin Pulang', href: '/izin-pulang' },
+      { kunci: 'perlu-dihubungi', label: 'Perlu Dihubungi', href: '/perlu-dihubungi' },
       { kunci: 'rekap', label: 'Rekap', href: '/rekap' },
       { kunci: 'kartu', label: 'Kartu QR', href: '/kartu' },
     );
@@ -147,6 +149,7 @@ function kunciAktif(title: string): string {
   if (title === 'Scan QR') return 'scan';
   if (title === 'Absensi Siswa') return 'absensi';
   if (title === 'Izin Pulang' || title === 'Surat Izin Pulang') return 'izin-pulang';
+  if (title === 'Perlu Dihubungi') return 'perlu-dihubungi';
   if (title === 'Rekap') return 'rekap';
   if (title === 'Kartu QR' || title === 'Kartu diterbitkan' || title === 'Cetak Kartu') return 'kartu';
   if ([
@@ -266,8 +269,18 @@ export function dashboardPage(user: Row, data: any): string {
     <button class="btn ok">Sudah mengetahui</button></form></div>`).join('')}
   <p style="margin-top:10px"><a href="/izin-pulang">Lihat semua izin pulang</a></p></div>`
     : '';
+  const perluDihubungi = data.perluDihubungi
+    ? `<div class="card"><h2>Perlu Dihubungi hari ini</h2>
+  <p><span class="pill ${data.perluDihubungi.total ? 'warn' : 'ok'}">${data.perluDihubungi.total} murid perlu dihubungi</span>
+  <span class="pill ${data.perluDihubungi.belumDihubungi ? 'bad' : 'ok'}">${data.perluDihubungi.belumDihubungi} belum dihubungi</span></p>
+  <p class="muted">${data.perluDihubungi.belum} Belum Absen lewat jam batas ${esc(data.perluDihubungi.jamBatas)} ·
+  ${data.perluDihubungi.alpa} Alpa · ${data.perluDihubungi.terlambat} Terlambat${data.perluDihubungi.lingkupWali ? ' — murid kelas yang Anda walikan' : ''}.
+  Kirim WA per murid ke orang tua/murid dengan teks siap kirim.</p>
+  <a class="btn" href="/perlu-dihubungi">Buka Perlu Dihubungi</a></div>`
+    : '';
   return `<div class="card"><h1>Halo, ${esc(user.nama)}</h1><p class="muted">${kartu[user.peran] || ''}</p></div>
   ${data.piketHariIni ? `<div class="card"><h2>${data.piketCadangan ? 'Anda piket cadangan hari ini (admin)' : 'Anda piket hari ini'}</h2><p>Buka <a href="/absensi">Absensi Siswa</a> untuk absensi manual halaman kelas (tandai H/S/I/A, bawaan H) dan daftar Belum Absen.</p></div>` : ''}
+  ${perluDihubungi}
   ${data.belumAbsen !== undefined ? `<div class="card"><h2>Belum absen hari ini</h2><p class="big">${data.belumAbsen}</p><p class="muted">murid aktif belum berstatus akhir hari ini (bukan Alpa). Status akhir diputuskan guru piket bertugas.</p><a class="btn" href="/absensi?filter=belum">Buka Absensi Siswa</a></div>` : ''}
   ${ringkasan}
   ${izinWali}

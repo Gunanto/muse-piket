@@ -24,8 +24,9 @@
     "verify:sync": "DB_NAME=muse_piket_sync_test bun run scripts/verify-sync.ts",
     "verify:impor-piket": "DB_NAME=muse_piket_impor_test bun run scripts/verify-impor-piket.ts",
     "verify:absensi-harian": "DB_NAME=muse_piket_harian_test bun run scripts/verify-absensi-harian.ts",
-    "verify:izin-pulang": "DB_NAME=muse_piket_izin_test bun run scripts/verify-izin-pulang.ts"
+    "verify:izin-pulang": "DB_NAME=muse_piket_izin_test bun run scripts/verify-izin-pulang.ts",
+    "verify:wa": "DB_NAME=muse_piket_wa_test bun run scripts/verify-wa.ts"
   },
   "type": "module",
-  "version": "1.6.0"
+  "version": "1.7.0"
 }

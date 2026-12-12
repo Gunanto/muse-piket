@@ -25,6 +25,10 @@ import {
   KATEGORI_IZIN, LABEL_KATEGORI, validasiFormIzin, efekAbsensiIzin,
   catatanIzinPulang, tanggalIndonesia, type FormIzin,
 } from './izin-pulang';
+import {
+  normalisasiNomorWa, samarkanNomor, perluDihubungi, teksPesanWa,
+  tautanWaMe, jenisHubungiValid, LABEL_JENIS_HUBUNGI, type JenisHubungi,
+} from './wa';
 
 const PORT = Number(process.env.PORT || 3106);
 const loginAttempts = new Map<string, { n: number; until: number }>();
@@ -59,6 +63,205 @@ async function pengaturanAbsensi(): Promise<{ jamMasuk: string; batas: number }>
   const jamMasuk = parseJam(await getSetting('jam_masuk_sekolah', '07:00')) ?? '07:00';
   const batas = Number(await getSetting('batas_terlambat_menit', '10'));
   return { jamMasuk, batas: Number.isFinite(batas) ? batas : 10 };
+}
+
+// ---------- Perlu Dihubungi / kirim WA per murid (1.7.0) ----------
+// Nomor HP dari GezyLogin pusat (users.phone hasil sinkronisasi);
+// guru piket mengirim WA per murid lewat wa.me teks siap kirim —
+// bukan massal otomatis, bukan gateway. Sasaran hari ini: Belum
+// Absen sesudah jam batas (pengaturan admin, bawaan 08:00), Alpa,
+// Terlambat. Klik tombol WA melewati endpoint /wa/hubungi yang
+// mencatat "sudah dihubungi" di server LALU mengalihkan ke wa.me,
+// jadi catatan tidak bergantung pada JavaScript dan tidak hilang
+// bila tab WhatsApp ditutup; daftar asal tetap terbuka (tab baru)
+// dan tanda sudah-dihubungi tampil sesudah halaman dimuat ulang.
+//
+// Wewenang (keputusan rancangan 1.7.0): guru piket bertugas hari
+// ini + admin melihat/menghubungi semua kelas; wali kelas melihat
+// dan boleh menghubungi murid kelasnya sendiri (wali yang paling
+// kenal ortunya); guru lain tidak; murid/ortu 403. Server memeriksa
+// ulang wewenang + nomor + status pada endpoint klik, tidak percaya
+// parameter dari peramban selain pilihan murid/tujuan.
+
+async function jamBatasBelumAbsen(): Promise<string> {
+  return parseJam(await getSetting('jam_batas_belum_absen', '08:00')) ?? '08:00';
+}
+
+interface SasaranWa extends Row {
+  murid_id: number;
+  status: string;
+}
+
+/** Murid sasaran Perlu Dihubungi pada tanggal itu. */
+async function sasaranPerluDihubungi(
+  tanggal: string,
+  menitSekarang: number,
+  jamBatas: string,
+  opts: { kelasId?: number; status?: string; waliId?: number } = {},
+): Promise<SasaranWa[]> {
+  const menitBatas = Number(jamBatas.slice(0, 2)) * 60 + Number(jamBatas.slice(3, 5));
+  const syarat: string[] = [
+    'm.aktif = 1',
+    `(COALESCE(kh.status, 'BELUM_ABSEN') IN ('ALPA', 'TERLAMBAT')
+      OR (COALESCE(kh.status, 'BELUM_ABSEN') = 'BELUM_ABSEN' AND ? >= ?))`,
+  ];
+  const params: any[] = [tanggal, menitSekarang, menitBatas];
+  if (opts.kelasId) { syarat.push('m.kelas_id = ?'); params.push(opts.kelasId); }
+  if (opts.waliId) { syarat.push('k.wali_kelas_id = ?'); params.push(opts.waliId); }
+  if (opts.status) { syarat.push("COALESCE(kh.status, 'BELUM_ABSEN') = ?"); params.push(opts.status); }
+  return q<SasaranWa>(
+    `SELECT m.id AS murid_id, m.nama AS murid_nama, m.nis, m.kelas_id, m.user_id,
+            k.nama AS kelas_nama, k.wali_kelas_id,
+            COALESCE(kh.status, 'BELUM_ABSEN') AS status, kh.jam_hadir,
+            mu.phone AS murid_phone
+     FROM murid m
+     JOIN kelas k ON k.id = m.kelas_id
+     LEFT JOIN users mu ON mu.id = m.user_id
+     LEFT JOIN sesi_absensi s ON s.kelas_harian_id = m.kelas_id AND s.tanggal = ?
+     LEFT JOIN kehadiran kh ON kh.sesi_id = s.id AND kh.murid_id = m.id
+     WHERE ${syarat.join(' AND ')}
+     ORDER BY k.nama,
+       FIELD(COALESCE(kh.status, 'BELUM_ABSEN'), 'BELUM_ABSEN', 'ALPA', 'TERLAMBAT'),
+       m.nama`,
+    params,
+  );
+}
+
+/** Kontak ortu (relasi ortu_murid + phone ortu) per murid. */
+async function kontakOrtuPerMurid(muridIds: number[]): Promise<Map<number, Row[]>> {
+  const hasil = new Map<number, Row[]>();
+  if (!muridIds.length) return hasil;
+  const rows = await q<Row>(
+    `SELECT om.murid_id, om.hubungan, u.id AS ortu_id, u.nama AS ortu_nama, u.phone
+     FROM ortu_murid om JOIN users u ON u.id = om.ortu_user_id
+     WHERE om.murid_id IN (${muridIds.map(() => '?').join(',')})
+     ORDER BY om.murid_id, u.nama`,
+    muridIds,
+  );
+  for (const r of rows) {
+    const daftar = hasil.get(Number(r.murid_id)) ?? [];
+    daftar.push(r);
+    hasil.set(Number(r.murid_id), daftar);
+  }
+  return hasil;
+}
+
+/** Catatan sudah-dihubungi hari itu per murid. */
+async function logHubungiPerMurid(
+  muridIds: number[],
+  tanggal: string,
+): Promise<Map<number, Row[]>> {
+  const hasil = new Map<number, Row[]>();
+  if (!muridIds.length) return hasil;
+  const rows = await q<Row>(
+    `SELECT l.*, u.nama AS oleh_nama FROM wa_hubungi_log l
+     JOIN users u ON u.id = l.oleh_user_id
+     WHERE l.tanggal = ? AND l.murid_id IN (${muridIds.map(() => '?').join(',')})
+     ORDER BY l.created_at, l.id`,
+    [tanggal, ...muridIds],
+  );
+  for (const r of rows) {
+    const daftar = hasil.get(Number(r.murid_id)) ?? [];
+    daftar.push(r);
+    hasil.set(Number(r.murid_id), daftar);
+  }
+  return hasil;
+}
+
+function sudahDihubungiHtml(logs: Row[]): string {
+  if (!logs.length) return '';
+  return logs.map((l: any) =>
+    `<br><span class="pill ok">Sudah dihubungi</span> <span class="muted">oleh ${esc(l.oleh_nama)} jam ${esc(String(l.created_at).slice(11, 16))} · ${esc(LABEL_JENIS_HUBUNGI[l.jenis as JenisHubungi] || l.jenis)} ke ${l.tujuan === 'ORTU' ? 'ortu' : 'murid'} ${esc(l.tujuan_nama)}</span>`,
+  ).join('');
+}
+
+const GAYA_TOMBOL_WA = 'min-height:40px;padding:8px 14px;background:#128c4a';
+
+/**
+ * Tombol/note WA untuk satu murid: pilihan ortu (beberapa ortu =
+ * beberapa tombol) dan/atau murid. Nomor kosong/invalid tampil
+ * jelas beralasan, bukan tombol mati tanpa penjelasan. Nomor
+ * tampil tersamar; tautan menuju endpoint catat-lalu-wa.me.
+ */
+function tombolWaHtml(opts: {
+  muridId: number;
+  jenis: JenisHubungi;
+  ortu: Row[];
+  muridPhone?: string | null;
+  tampilkanMurid: boolean;
+  izinId?: number;
+}): string {
+  const bagian: string[] = [];
+  const tautan = (tujuan: string, ortuId?: number) =>
+    `/wa/hubungi?muridId=${opts.muridId}&amp;jenis=${opts.jenis}&amp;tujuan=${tujuan}` +
+    (ortuId ? `&amp;ortuId=${ortuId}` : '') +
+    (opts.izinId ? `&amp;izinId=${opts.izinId}` : '');
+  if (!opts.ortu.length) {
+    bagian.push(
+      '<span class="muted">Orang tua belum terhubung di pusat — nomor ortu belum ada di pusat. ' +
+      'Isi data ortu + nomor HP di GezyLogin, lalu Sinkronisasi.</span>',
+    );
+  }
+  for (const o of opts.ortu) {
+    const label = `WA ${o.hubungan || 'Ortu'} ${o.ortu_nama}`;
+    const hasil = normalisasiNomorWa(o.phone);
+    if (hasil.ok) {
+      bagian.push(
+        `<a class="btn" style="${GAYA_TOMBOL_WA}" target="_blank" rel="noopener" ` +
+        `href="${tautan('ORTU', Number(o.ortu_id))}">${esc(label)} (${esc(samarkanNomor(o.phone))})</a>`,
+      );
+    } else {
+      bagian.push(
+        `<span class="muted">${esc(label)}: ${hasil.kosong
+          ? 'nomor belum ada di pusat'
+          : `tidak bisa di-WA — ${esc(hasil.alasan)} (${esc(samarkanNomor(o.phone))})`}. ` +
+        'Betulkan di GezyLogin, lalu Sinkronisasi.</span>',
+      );
+    }
+  }
+  if (opts.tampilkanMurid) {
+    const hasil = normalisasiNomorWa(opts.muridPhone);
+    if (hasil.ok) {
+      bagian.push(
+        `<a class="btn ghost" style="min-height:40px;padding:8px 14px" target="_blank" rel="noopener" ` +
+        `href="${tautan('MURID')}">WA Murid (${esc(samarkanNomor(opts.muridPhone))})</a>`,
+      );
+    } else {
+      bagian.push(
+        `<span class="muted">WA Murid: ${hasil.kosong
+          ? 'nomor murid belum ada di pusat'
+          : `tidak bisa di-WA — ${esc(hasil.alasan)}`}.</span>`,
+      );
+    }
+  }
+  return `<div class="row" style="flex:none;align-items:center">${bagian.join('')}</div>`;
+}
+
+/** Ringkasan Perlu Dihubungi untuk Beranda (piket/admin: semua; wali: kelasnya). */
+async function ringkasanPerluDihubungi(u: User, tanggal: string, menit: number) {
+  const jamBatas = await jamBatasBelumAbsen();
+  const piket = await isPiketOnDuty(u, tanggal);
+  let waliId: number | undefined;
+  if (!piket) {
+    if (u.peran !== 'GURU') return null;
+    const kelasWali = await q1<Row>('SELECT id FROM kelas WHERE wali_kelas_id = ? LIMIT 1', [u.id]);
+    if (!kelasWali) return null;
+    waliId = u.id;
+  }
+  const sasaran = await sasaranPerluDihubungi(tanggal, menit, jamBatas, { waliId });
+  const logs = await logHubungiPerMurid(sasaran.map((s) => Number(s.murid_id)), tanggal);
+  const belumDihubungi = sasaran.filter(
+    (s) => !(logs.get(Number(s.murid_id)) ?? []).some((l: any) => l.jenis === s.status),
+  ).length;
+  return {
+    total: sasaran.length,
+    belumDihubungi,
+    belum: sasaran.filter((s) => s.status === 'BELUM_ABSEN').length,
+    alpa: sasaran.filter((s) => s.status === 'ALPA').length,
+    terlambat: sasaran.filter((s) => s.status === 'TERLAMBAT').length,
+    jamBatas,
+    lingkupWali: !!waliId,
+  };
 }
 
 /** Buat baris BELUM_ABSEN untuk murid aktif kelas yang belum punya baris di sesi ini. */
@@ -955,6 +1158,8 @@ app.get('/', async ({ user, set }) => {
         [tanggal],
       );
     }
+    // Perlu Dihubungi (1.7.0): piket/admin semua kelas, wali kelasnya.
+    data.perluDihubungi = await ringkasanPerluDihubungi(u, tanggal, wibDariDate(new Date()).menit);
     if (u.peran === 'GURU') {
       data.izinWaliBelumDiketahui = await q<Row>(
         `SELECT ip.id, ip.tanggal, ip.jam_keluar, ip.kategori, ip.alasan,
@@ -1043,6 +1248,8 @@ app.get('/absensi', async ({ user, query, set }) => {
   <span class="pill">${total.sakit} sakit</span> <span class="pill">${total.izin} izin</span>
   <span class="pill ${total.alpa ? 'bad' : ''}">${total.alpa} alpa</span>
   <span class="muted">dari ${total.total} murid aktif · ${esc(tanggal)}</span></p>
+  <p><a class="btn" style="background:#128c4a" href="/perlu-dihubungi">Perlu Dihubungi — WA ortu/murid</a>
+  <span class="muted">Belum Absen lewat jam batas, Alpa, dan Terlambat hari ini.</span></p>
   <div class="tabel-gulir"><table><tr><th>Kelas</th><th>Belum</th><th>Hadir</th><th>S/I/A</th><th></th></tr>
   ${perKelas.map((r) => `<tr><td>${esc(r.kelas)}</td><td>${r.belum}</td><td>${r.hadir + r.terlambat}</td>
     <td>${r.sakit}/${r.izin}/${r.alpa}</td>
@@ -1511,7 +1718,7 @@ function halamanBentrokIzin(
   });
 }
 
-function barisIzinHtml(u: User, r: Row, kembali: string): string {
+function barisIzinHtml(u: User, r: Row, kembali: string, waHtml = ''): string {
   const batal = r.status === 'DIBATALKAN';
   const diketahui = r.wali_diketahui_at
     ? `<span class="pill ok">Diketahui wali</span> <span class="muted">${esc(r.diketahui_nama || r.wali_nama || '')}</span>`
@@ -1545,7 +1752,48 @@ function barisIzinHtml(u: User, r: Row, kembali: string): string {
   · Dicatat guru piket: ${esc(r.piket_nama || '—')}</span><br>
   ${diketahui}
   ${batal ? `<br><span class="muted">Dibatalkan oleh ${esc(r.dibatalkan_nama || '—')}: ${esc(r.alasan_batal || '')}</span>` : ''}
+  ${waHtml}
   </div><div class="row" style="flex:none">${tombolDiketahui}${aksi}</div></div>`;
+}
+
+/**
+ * Blok WA kabari ortu per izin (1.7.0), hanya untuk yang berwenang
+ * menghubungi murid itu: admin, guru piket bertugas tanggal izin,
+ * atau wali kelasnya. Izin dibatalkan tidak diberi tombol.
+ */
+async function waIzinPerIzin(u: User, daftarIzin: Row[]): Promise<Map<number, string>> {
+  const hasil = new Map<number, string>();
+  const aktif = daftarIzin.filter((r: any) => r.status !== 'DIBATALKAN');
+  if (!aktif.length) return hasil;
+  const kontak = await kontakOrtuPerMurid([...new Set(aktif.map((r: any) => Number(r.murid_id)))]);
+  const logs = await q<Row>(
+    `SELECT l.*, us.nama AS oleh_nama FROM wa_hubungi_log l
+     JOIN users us ON us.id = l.oleh_user_id
+     WHERE l.izin_pulang_id IN (${aktif.map(() => '?').join(',')})
+     ORDER BY l.created_at, l.id`,
+    aktif.map((r: any) => Number(r.id)),
+  );
+  const logsPerIzin = new Map<number, Row[]>();
+  for (const l of logs) {
+    const daftar = logsPerIzin.get(Number(l.izin_pulang_id)) ?? [];
+    daftar.push(l);
+    logsPerIzin.set(Number(l.izin_pulang_id), daftar);
+  }
+  for (const r of aktif) {
+    const boleh = u.peran === 'ADMIN' ||
+      (r.wali_kelas_id && Number(r.wali_kelas_id) === u.id) ||
+      (await isPiketOnDuty(u, tanggalStr(r.tanggal)));
+    if (!boleh) continue;
+    hasil.set(Number(r.id),
+      `<br><span class="muted">Kabari orang tua:</span>` +
+      sudahDihubungiHtml(logsPerIzin.get(Number(r.id)) ?? []) +
+      tombolWaHtml({
+        muridId: Number(r.murid_id), jenis: 'IZIN_PULANG',
+        ortu: kontak.get(Number(r.murid_id)) ?? [],
+        tampilkanMurid: false, izinId: Number(r.id),
+      }));
+  }
+  return hasil;
 }
 
 app.get('/izin-pulang', async ({ user, query }) => {
@@ -1639,9 +1887,10 @@ app.get('/izin-pulang', async ({ user, query }) => {
       [u.id],
     )
     : [];
+  const waBelumDiketahui = await waIzinPerIzin(u, belumDiketahui);
   const kartuWali = belumDiketahui.length
     ? `<div class="card"><h2>Izin murid kelas Anda — belum Anda ketahui (${belumDiketahui.length})</h2>
-      ${belumDiketahui.map((r: any) => barisIzinHtml(u, r, '/izin-pulang')).join('')}</div>`
+      ${belumDiketahui.map((r: any) => barisIzinHtml(u, r, '/izin-pulang', waBelumDiketahui.get(Number(r.id)) ?? '')).join('')}</div>`
     : '';
 
   const daftar = await q<Row>(
@@ -1650,6 +1899,7 @@ app.get('/izin-pulang', async ({ user, query }) => {
      ORDER BY ip.jam_keluar, m.nama`,
     kelasId ? [tanggal, kelasId] : [tanggal],
   );
+  const waDaftar = await waIzinPerIzin(u, daftar);
   const body = `<h1>Izin Pulang</h1>
   <p class="muted">Izin Meninggalkan Sekolah: murid yang sudah belajar lalu harus pulang lebih awal,
   dicatat guru piket dan diketahui wali kelas.</p>
@@ -1663,7 +1913,7 @@ app.get('/izin-pulang', async ({ user, query }) => {
   ${kelasList.map((k: any) => `<option value="${k.id}" ${Number(k.id) === kelasId ? 'selected' : ''}>${esc(k.nama)}</option>`).join('')}
   </select></div></div>
   <div style="margin-top:10px"><button class="btn ghost">Tampilkan riwayat</button></div></form>
-  ${daftar.map((r: any) => barisIzinHtml(u, r, `/izin-pulang?tanggal=${tanggal}`)).join('') ||
+  ${daftar.map((r: any) => barisIzinHtml(u, r, `/izin-pulang?tanggal=${tanggal}`, waDaftar.get(Number(r.id)) ?? '')).join('') ||
     '<p class="muted">Tidak ada izin pulang pada tanggal/kelas ini.</p>'}
   </div>`;
   return new Response(layout('Izin Pulang', u, body), {
@@ -1851,6 +2101,7 @@ app.get('/izin-pulang/:id/cetak', async ({ user, params }) => {
   const kop = await getSetting('teks_kop_cetak', 'SMPN 1 Punggur — Lampung Tengah');
   const namaSekolah = await getSetting('nama_sekolah', 'SMPN 1 Punggur');
   const tanggal = tanggalStr(r.tanggal);
+  const waCetak = (await waIzinPerIzin(u, [r])).get(Number(r.id)) ?? '';
   const baris = (label: string, nilai: string) =>
     `<tr><td style="width:190px;color:#444">${esc(label)}</td><td><b>${esc(nilai)}</b></td></tr>`;
   const body = `<div class="card surat-izin" style="background:#fff;color:#111;max-width:760px;margin:0 auto">
@@ -1881,11 +2132,281 @@ app.get('/izin-pulang/:id/cetak', async ({ user, params }) => {
   </div>
   <p class="muted" style="margin-top:18px">${esc(namaSekolah)} · Izin pulang #${r.id} · dicetak dari GezyPiket</p>
   </div>
+  ${waCetak ? `<div class="card noprint"><h2>Kabari orang tua lewat WA</h2>${waCetak}</div>` : ''}
   <p class="noprint" style="text-align:center"><button class="btn" onclick="window.print()">🖨 Cetak Surat Izin</button>
   <a class="btn ghost" href="/izin-pulang?tanggal=${esc(tanggal)}">Kembali ke Izin Pulang</a></p>`;
   return new Response(layout('Surat Izin Pulang', u, body), {
     headers: { 'Content-Type': 'text/html; charset=utf-8' },
   });
+});
+
+// ---------- Perlu Dihubungi + endpoint WA (1.7.0) ----------
+
+function halamanPesanWa(u: User, judul: string, pesan: string, status = 422) {
+  const body = `<div class="card"><h1>${esc(judul)}</h1><p>${esc(pesan)}</p>
+  <p style="margin-top:14px"><a class="btn" href="/perlu-dihubungi">Kembali ke Perlu Dihubungi</a>
+  <a class="btn ghost" href="/izin-pulang">Izin Pulang</a></p></div>`;
+  return new Response(layout(judul, u, body), {
+    status, headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  });
+}
+
+app.get('/perlu-dihubungi', async ({ user, query }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'GURU' && u.peran !== 'ADMIN') {
+    return halamanPesanWa(u, 'Perlu Dihubungi',
+      'Halaman ini hanya untuk guru piket bertugas, wali kelas, dan admin.', 403);
+  }
+  const sekarang = wibDariDate(new Date());
+  const tanggal = sekarang.tanggal;
+  const jamBatas = await jamBatasBelumAbsen();
+  const piket = await isPiketOnDuty(u, tanggal);
+  const kelasWali = u.peran === 'GURU'
+    ? await q<Row>('SELECT id, nama FROM kelas WHERE wali_kelas_id = ? ORDER BY nama', [u.id])
+    : [];
+  if (!piket && !kelasWali.length) {
+    return halamanPesanWa(u, 'Perlu Dihubungi',
+      `Anda bukan guru piket bertugas hari ini (${tanggalIndonesia(tanggal)}) dan bukan wali kelas, ` +
+      'jadi daftar Perlu Dihubungi tidak ditampilkan. Yang menghubungi orang tua adalah guru piket ' +
+      'bertugas, wali kelas murid itu, atau admin.', 403);
+  }
+  const lingkupWali = !piket;
+  const kelasList = piket
+    ? await q<Row>('SELECT id, nama FROM kelas ORDER BY nama')
+    : kelasWali;
+  const kelasId = Number((query as any).kelasId || 0);
+  const filterStatus = ['BELUM_ABSEN', 'ALPA', 'TERLAMBAT'].includes((query as any).status)
+    ? String((query as any).status)
+    : '';
+  const sasaran = await sasaranPerluDihubungi(tanggal, sekarang.menit, jamBatas, {
+    kelasId: kelasId || undefined,
+    status: filterStatus || undefined,
+    waliId: lingkupWali ? u.id : undefined,
+  });
+  const kontak = await kontakOrtuPerMurid(sasaran.map((s) => Number(s.murid_id)));
+  const logs = await logHubungiPerMurid(sasaran.map((s) => Number(s.murid_id)), tanggal);
+  const hitung = (status: string) => sasaran.filter((s) => s.status === status).length;
+  const belumDihubungi = sasaran.filter(
+    (s) => !(logs.get(Number(s.murid_id)) ?? []).some((l: any) => l.jenis === s.status),
+  ).length;
+  // Prasyarat nomor: berapa sasaran yang sama sekali tidak bisa di-WA.
+  const tanpaNomor = sasaran.filter((s) => {
+    const ortuBisa = (kontak.get(Number(s.murid_id)) ?? [])
+      .some((o: any) => normalisasiNomorWa(o.phone).ok);
+    return !ortuBisa && !normalisasiNomorWa(s.murid_phone).ok;
+  }).length;
+  const menitBatas = Number(jamBatas.slice(0, 2)) * 60 + Number(jamBatas.slice(3, 5));
+  const { total: ringkasanTotal } = await ringkasanHarian(tanggal);
+
+  const baris = sasaran.map((s: any) => {
+    const pill = s.status === 'ALPA'
+      ? '<span class="pill bad">Alpa</span>'
+      : s.status === 'TERLAMBAT'
+        ? '<span class="pill warn">Terlambat</span>'
+        : '<span class="pill warn">Belum Absen</span>';
+    const logMurid = logs.get(Number(s.murid_id)) ?? [];
+    return `<div class="murid-absen"><div class="identitas">
+    <b>${esc(s.murid_nama)}</b> ${pill}${sudahDihubungiHtml(logMurid)}<br>
+    <span class="muted">NIS ${esc(s.nis)} · Kelas ${esc(s.kelas_nama)}${s.jam_hadir ? ' · tiba ' + esc(String(s.jam_hadir).slice(0, 5)) : ''}</span>
+    ${tombolWaHtml({
+      muridId: Number(s.murid_id), jenis: s.status as JenisHubungi,
+      ortu: kontak.get(Number(s.murid_id)) ?? [],
+      muridPhone: s.murid_phone, tampilkanMurid: true,
+    })}
+    </div></div>`;
+  }).join('');
+
+  const body = `<h1>Perlu Dihubungi</h1>
+  <p class="muted">${esc(tanggalIndonesia(tanggal))} · ${lingkupWali
+    ? 'murid kelas yang Anda walikan'
+    : 'semua kelas (Anda guru piket bertugas hari ini atau admin)'}.
+  Kirim WA <b>per murid</b> ke orang tua (atau murid) dengan teks siap kirim — bukan kirim massal.
+  Nomor HP berasal dari GezyLogin pusat; bila tertulis "nomor belum ada di pusat", isi nomornya
+  di GezyLogin lalu jalankan Admin → Sinkronisasi. Menekan tombol WA mencatat "sudah dihubungi"
+  (oleh siapa, jam berapa) supaya tidak dobel antar guru piket; muat ulang halaman ini untuk
+  melihat tandanya. Murid yang sudah dihubungi tidak hilang dari daftar, hanya ditandai.</p>
+  <div class="card">
+  <p><span class="pill warn">${hitung('BELUM_ABSEN')} Belum Absen lewat jam batas ${esc(jamBatas)}</span>
+  <span class="pill ${hitung('ALPA') ? 'bad' : ''}">${hitung('ALPA')} Alpa</span>
+  <span class="pill warn">${hitung('TERLAMBAT')} Terlambat</span>
+  <span class="pill ${belumDihubungi ? 'bad' : 'ok'}">${belumDihubungi} belum dihubungi</span></p>
+  ${sekarang.menit < menitBatas
+    ? `<p class="muted">Belum jam batas ${esc(jamBatas)}: murid Belum Absen (${ringkasanTotal.belum} murid semua kelas) baru masuk daftar ini sesudah jam batas, supaya orang tua tidak dihubungi sebelum murid selesai scan pagi. Alpa dan Terlambat tampil sejak dicatat. Jam batas diatur di Admin → Pengaturan.</p>`
+    : ''}
+  ${tanpaNomor
+    ? `<p style="color:var(--warn)">${tanpaNomor} dari ${sasaran.length} murid di daftar ini belum bisa di-WA karena nomor ortu/murid belum ada (atau tidak valid) di pusat. Isi nomor HP di GezyLogin, lalu Admin → Sinkronisasi.</p>`
+    : ''}
+  <form method="get" action="/perlu-dihubungi"><div class="row">
+  <div><label>Kelas</label><select name="kelasId"><option value="">${lingkupWali ? 'Semua kelas saya' : 'Semua kelas'}</option>
+  ${kelasList.map((k: any) => `<option value="${k.id}" ${Number(k.id) === kelasId ? 'selected' : ''}>${esc(k.nama)}</option>`).join('')}
+  </select></div>
+  <div><label>Status</label><select name="status">
+    <option value="" ${!filterStatus ? 'selected' : ''}>Semua status</option>
+    <option value="BELUM_ABSEN" ${filterStatus === 'BELUM_ABSEN' ? 'selected' : ''}>Belum Absen</option>
+    <option value="ALPA" ${filterStatus === 'ALPA' ? 'selected' : ''}>Alpa</option>
+    <option value="TERLAMBAT" ${filterStatus === 'TERLAMBAT' ? 'selected' : ''}>Terlambat</option>
+  </select></div></div>
+  <div style="margin-top:10px"><button class="btn ghost">Tampilkan</button></div></form></div>
+  <div class="card"><h2>Daftar hari ini (${sasaran.length})</h2>
+  ${baris || '<p class="muted">Tidak ada murid yang perlu dihubungi pada filter ini. Belum Absen tampil sesudah jam batas; Alpa/Terlambat tampil sejak dicatat.</p>'}
+  </div>`;
+  return new Response(layout('Perlu Dihubungi', u, body), {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  });
+});
+
+/**
+ * Klik tombol WA: catat dulu di server, lalu alihkan ke wa.me.
+ * Nomor dan teks SELALU disusun server dari database — parameter
+ * peramban hanya pilihan murid/jenis/tujuan. Status diperiksa
+ * ulang supaya pesan basi (murid ternyata sudah hadir) tidak
+ * terkirim. Klik ganda orang yang sama dalam 2 menit tidak
+ * mencatat dobel.
+ */
+app.get('/wa/hubungi', async ({ user, query, set }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'GURU' && u.peran !== 'ADMIN') {
+    return halamanPesanWa(u, 'Perlu Dihubungi',
+      'Hanya guru piket bertugas, wali kelas, dan admin yang boleh menghubungi orang tua lewat WA.', 403);
+  }
+  const muridId = Number((query as any).muridId || 0);
+  const jenis = String((query as any).jenis || '');
+  const tujuan = String((query as any).tujuan || '');
+  const ortuId = Number((query as any).ortuId || 0);
+  const izinId = Number((query as any).izinId || 0);
+  if (!muridId || !jenisHubungiValid(jenis) || !['ORTU', 'MURID'].includes(tujuan)) {
+    return halamanPesanWa(u, 'Perlu Dihubungi', 'Tautan WA tidak lengkap. Buka lagi dari daftar Perlu Dihubungi atau Izin Pulang.', 422);
+  }
+  const sekarang = wibDariDate(new Date());
+  const tanggal = sekarang.tanggal;
+  const murid = await q1<Row>(
+    `SELECT m.id, m.nama, m.nis, m.kelas_id, m.user_id, k.nama AS kelas_nama,
+            k.wali_kelas_id, mu.phone AS murid_phone
+     FROM murid m JOIN kelas k ON k.id = m.kelas_id
+     LEFT JOIN users mu ON mu.id = m.user_id WHERE m.id = ? AND m.aktif = 1`,
+    [muridId],
+  );
+  if (!murid) return halamanPesanWa(u, 'Perlu Dihubungi', 'Murid tidak ditemukan.', 404);
+
+  let izin: Row | null = null;
+  if (jenis === 'IZIN_PULANG') {
+    izin = izinId ? await ambilIzin(izinId) : null;
+    if (!izin || Number(izin.murid_id) !== muridId) {
+      return halamanPesanWa(u, 'Perlu Dihubungi', 'Izin pulang tidak ditemukan untuk murid itu.', 404);
+    }
+    if (izin.status === 'DIBATALKAN') {
+      return halamanPesanWa(u, 'Perlu Dihubungi',
+        'Izin pulang itu sudah dibatalkan, jadi kabar WA-nya tidak dikirim.', 422);
+    }
+  }
+
+  const boleh = u.peran === 'ADMIN' ||
+    (murid.wali_kelas_id && Number(murid.wali_kelas_id) === u.id) ||
+    (izin?.wali_kelas_id && Number(izin.wali_kelas_id) === u.id) ||
+    (await isPiketOnDuty(u, tanggal)) ||
+    (izin ? await isPiketOnDuty(u, tanggalStr(izin.tanggal)) : false);
+  if (!boleh) {
+    return halamanPesanWa(u, 'Perlu Dihubungi',
+      'Anda bukan guru piket bertugas hari ini dan bukan wali kelas murid itu, jadi tidak boleh ' +
+      'menghubungi orang tuanya lewat GezyPiket.', 403);
+  }
+
+  // Status diperiksa ulang: pesan harus sesuai keadaan sekarang.
+  const jamBatas = await jamBatasBelumAbsen();
+  let jamHadir: string | null = null;
+  if (jenis !== 'IZIN_PULANG') {
+    const statusDb = await statusAbsensiMurid(muridId, Number(murid.kelas_id), tanggal);
+    const statusEfektif = statusDb ?? 'BELUM_ABSEN';
+    if (statusEfektif !== jenis) {
+      return halamanPesanWa(u, 'Perlu Dihubungi',
+        `Status ${murid.nama} hari ini sudah berubah menjadi ${statusEfektif}, bukan ` +
+        `${LABEL_JENIS_HUBUNGI[jenis]}. Pesan WA tidak dikirim supaya orang tua tidak menerima ` +
+        'kabar basi. Muat ulang daftar Perlu Dihubungi.', 409);
+    }
+    if (jenis === 'BELUM_ABSEN' && !perluDihubungi(jenis, sekarang.menit, jamBatas)) {
+      return halamanPesanWa(u, 'Perlu Dihubungi',
+        `Belum jam batas ${jamBatas}: murid Belum Absen baru dihubungi sesudah jam batas.`, 422);
+    }
+    const kh = await q1<Row>(
+      `SELECT kh.jam_hadir FROM sesi_absensi s
+       JOIN kehadiran kh ON kh.sesi_id = s.id AND kh.murid_id = ?
+       WHERE s.kelas_harian_id = ? AND s.tanggal = ?`,
+      [muridId, murid.kelas_id, tanggal],
+    );
+    jamHadir = kh?.jam_hadir ? String(kh.jam_hadir) : null;
+  }
+
+  // Tujuan + nomor dari database, bukan dari parameter.
+  let tujuanUserId: number | null = null;
+  let tujuanNama = '';
+  let phone: string | null = null;
+  if (tujuan === 'ORTU') {
+    const ortu = ortuId
+      ? await q1<Row>(
+        `SELECT u.id, u.nama, u.phone FROM ortu_murid om
+         JOIN users u ON u.id = om.ortu_user_id
+         WHERE om.murid_id = ? AND om.ortu_user_id = ?`,
+        [muridId, ortuId],
+      )
+      : null;
+    if (!ortu) {
+      return halamanPesanWa(u, 'Perlu Dihubungi',
+        'Orang tua itu tidak terhubung dengan murid ini di pusat.', 404);
+    }
+    tujuanUserId = Number(ortu.id);
+    tujuanNama = ortu.nama;
+    phone = ortu.phone;
+  } else {
+    tujuanUserId = murid.user_id ? Number(murid.user_id) : null;
+    tujuanNama = murid.nama;
+    phone = murid.murid_phone;
+  }
+  const hasilNomor = normalisasiNomorWa(phone);
+  if (!hasilNomor.ok) {
+    return halamanPesanWa(u, 'Perlu Dihubungi',
+      `Tidak bisa membuka WA ke ${tujuanNama}: ${hasilNomor.alasan}. ` +
+      'Isi/betulkan nomor HP di GezyLogin, lalu jalankan Admin → Sinkronisasi. ' +
+      'Klik ini tidak dicatat sebagai sudah dihubungi.', 422);
+  }
+
+  const teks = teksPesanWa({
+    jenis, tujuan: tujuan as 'ORTU' | 'MURID', namaTujuan: tujuanNama,
+    namaMurid: murid.nama, kelas: murid.kelas_nama,
+    tanggal: izin ? tanggalStr(izin.tanggal) : tanggal,
+    namaSekolah: await getSetting('nama_sekolah', 'SMPN 1 Punggur'),
+    namaGuruPiket: u.nama,
+    jamBatas, jamHadir,
+    kategoriIzin: izin?.kategori, jamKeluar: izin ? String(izin.jam_keluar) : undefined,
+    penjemputNama: izin?.penjemput_nama ?? null,
+    penjemputHubungan: izin?.penjemput_hubungan ?? null,
+  });
+
+  // Catat (anti klik-ganda 2 menit untuk orang+murid+jenis+tujuan sama).
+  const baruSaja = await q1<Row>(
+    `SELECT id FROM wa_hubungi_log
+     WHERE murid_id = ? AND tanggal = ? AND jenis = ? AND oleh_user_id = ?
+       AND tujuan = ? AND tujuan_user_id <=> ?
+       AND created_at >= DATE_SUB(NOW(), INTERVAL 2 MINUTE)
+     ORDER BY id DESC LIMIT 1`,
+    [muridId, tanggal, jenis, u.id, tujuan, tujuanUserId],
+  );
+  if (!baruSaja) {
+    const r: any = await q(
+      `INSERT INTO wa_hubungi_log
+         (murid_id, tanggal, jenis, tujuan, tujuan_user_id, tujuan_nama, oleh_user_id, izin_pulang_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [muridId, tanggal, jenis, tujuan, tujuanUserId, tujuanNama, u.id,
+        jenis === 'IZIN_PULANG' ? izinId : null],
+    );
+    await logAktivitas(u.id, 'wa_hubungi', 'murid', muridId, null, {
+      jenis, tujuan, tujuanNama, nomorTersamar: samarkanNomor(phone),
+      izinPulangId: jenis === 'IZIN_PULANG' ? izinId : null,
+      logId: Number(r.insertId),
+    });
+  }
+  set.headers.location = tautanWaMe(hasilNomor.nomor, teks);
+  set.status = 302;
+  return '';
 });
 
 // ---------- Admin: landing + sub-menu ----------
@@ -2050,7 +2571,7 @@ app.post('/admin/impor-piket', async ({ user, body }) => {
 app.get('/admin/pengguna', async ({ user, query }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
-  const users = await q<Row>('SELECT id, username, nama, peran, aktif FROM users ORDER BY peran, nama');
+  const users = await q<Row>('SELECT id, username, nama, peran, aktif, phone FROM users ORDER BY peran, nama');
   const perPeran = ['ADMIN', 'GURU', 'MURID', 'ORTU']
     .map((p) => `${p} ${users.filter((x: any) => x.peran === p).length}`)
     .join(' · ');
@@ -2064,7 +2585,8 @@ app.get('/admin/pengguna', async ({ user, query }) => {
   <textarea name="csv" rows="6" placeholder="133843832,ALIF NUR HIDAYAT,VII-6,L"></textarea>
   <button class="btn" style="margin-top:10px">Impor</button></form></div>
   <div class="card"><h2>Pengguna (${users.length})</h2><p class="muted">${esc(perPeran)}</p>
-  <div class="tabel-gulir"><table>${users.map((x: any) => `<tr><td>${esc(x.nama)}<br><span class="muted">${esc(x.username)} · ${esc(x.peran)}</span></td><td>${x.aktif ? 'Aktif' : 'Nonaktif'}</td></tr>`).join('')}</table></div></div>`;
+  <p class="muted">Nomor HP tampil tersamar dan berasal dari GezyLogin pusat lewat Sinkronisasi (untuk WA Perlu Dihubungi); betulkan nomornya di pusat, bukan di sini.</p>
+  <div class="tabel-gulir"><table>${users.map((x: any) => `<tr><td>${esc(x.nama)}<br><span class="muted">${esc(x.username)} · ${esc(x.peran)} · ${x.phone ? 'HP ' + esc(samarkanNomor(x.phone)) : 'HP belum ada di pusat'}</span></td><td>${x.aktif ? 'Aktif' : 'Nonaktif'}</td></tr>`).join('')}</table></div></div>`;
   return adminHalaman('Pengguna', u, 'pengguna', isi);
 });
 
@@ -2099,6 +2621,7 @@ app.get('/admin/pengaturan', async ({ user, query }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
   const { jamMasuk, batas } = await pengaturanAbsensi();
+  const jamBatas = await jamBatasBelumAbsen();
   const isi = `${kartuPesan(String((query as any).pesan || ''), String((query as any).galat || ''))}
   <div class="card"><h2>Pengaturan absensi harian</h2>
   <p class="muted">Scan sesudah jam masuk sekolah + batas terlambat tercatat <b>Terlambat</b>;
@@ -2109,6 +2632,11 @@ app.get('/admin/pengaturan', async ({ user, query }) => {
   <input name="jam_masuk_sekolah" type="time" value="${esc(jamMasuk)}" required>
   <label>Batas terlambat (menit sesudah jam masuk sekolah)</label>
   <input name="batas_terlambat_menit" type="number" min="0" max="240" value="${esc(batas)}" required>
+  <label>Jam batas Belum Absen untuk Perlu Dihubungi (WA orang tua)</label>
+  <input name="jam_batas_belum_absen" type="time" value="${esc(jamBatas)}" required>
+  <p class="muted">Murid yang masih Belum Absen baru masuk daftar <a href="/perlu-dihubungi">Perlu Dihubungi</a>
+  sesudah jam ini (bawaan 08:00), supaya orang tua tidak dihubungi sebelum murid selesai scan pagi.
+  Alpa dan Terlambat tampil sejak dicatat, tidak menunggu jam batas.</p>
   <button class="btn" style="margin-top:10px">Simpan</button></form></div>`;
   return adminHalaman('Pengaturan', u, 'pengaturan', isi);
 });
@@ -2186,7 +2714,7 @@ app.get('/admin/sinkronisasi', async ({ user, query }) => {
   ${pesan ? `<div class="card"><p style="color:var(--ok)">${esc(pesan)}</p></div>` : ''}
   ${galat ? `<div class="card"><p style="color:var(--bad)">${esc(galat)}</p></div>` : ''}
   <div class="card"><h2>Data master GezyLogin → GezyPiket</h2>
-  <p class="muted">Satu arah: periode aktif, kelas + wali, guru/staf, murid enrolmen aktif, dan ortu beserta relasinya ditarik dari pusat. Pusat menang untuk data master itu. Yang tidak disentuh: jadwal piket, kartu QR, sesi absensi harian, kehadiran, laporan, dan kata sandi lokal. Murid yang hilang dari pusat dinonaktifkan, tidak dihapus. Admin lokal murni tidak dinonaktifkan.</p>
+  <p class="muted">Satu arah: periode aktif, kelas + wali, guru/staf, murid enrolmen aktif, dan ortu beserta relasinya ditarik dari pusat, termasuk <b>nomor HP (phone)</b> guru/murid/ortu untuk WA Perlu Dihubungi — pusat menang termasuk nomor yang dikosongkan. Yang tidak disentuh: jadwal piket, kartu QR, sesi absensi harian, kehadiran, laporan, dan kata sandi lokal. Murid yang hilang dari pusat dinonaktifkan, tidak dihapus. Admin lokal murni tidak dinonaktifkan.</p>
   ${statusKonfig}
   ${tombol}
   </div>
@@ -2407,16 +2935,23 @@ app.post('/admin/pengaturan', async ({ user, body, set }) => {
   const b = body as any;
   const jamMasuk = parseJam(String(b.jam_masuk_sekolah || ''));
   const batas = Number(b.batas_terlambat_menit);
-  if (!jamMasuk || !Number.isInteger(batas) || batas < 0 || batas > 240) {
-    set.headers.location = `/admin/pengaturan?galat=${encodeURIComponent('Jam masuk sekolah atau batas terlambat tidak valid. Jam tulis HH:MM, batas 0–240 menit.')}`;
+  // Field jam batas boleh tidak ada (form lama): nilai tersimpan dipertahankan.
+  const jamBatas = b.jam_batas_belum_absen === undefined
+    ? await jamBatasBelumAbsen()
+    : parseJam(String(b.jam_batas_belum_absen || ''));
+  if (!jamMasuk || !jamBatas || !Number.isInteger(batas) || batas < 0 || batas > 240) {
+    set.headers.location = `/admin/pengaturan?galat=${encodeURIComponent('Jam masuk sekolah, batas terlambat, atau jam batas Belum Absen tidak valid. Jam tulis HH:MM, batas 0–240 menit.')}`;
     set.status = 302;
     return '';
   }
   await q(
-    'INSERT INTO pengaturan (kunci, nilai) VALUES (?, ?), (?, ?) ON DUPLICATE KEY UPDATE nilai = VALUES(nilai)',
-    ['jam_masuk_sekolah', jamMasuk, 'batas_terlambat_menit', String(batas)],
+    'INSERT INTO pengaturan (kunci, nilai) VALUES (?, ?), (?, ?), (?, ?) ON DUPLICATE KEY UPDATE nilai = VALUES(nilai)',
+    ['jam_masuk_sekolah', jamMasuk, 'batas_terlambat_menit', String(batas),
+      'jam_batas_belum_absen', jamBatas],
   );
-  set.headers.location = `/admin/pengaturan?pesan=${encodeURIComponent(`Pengaturan disimpan: jam masuk sekolah ${jamMasuk}, batas terlambat ${batas} menit.`)}`;
+  await logAktivitas(u.id, 'pengaturan', 'pengaturan', null, null,
+    { jamMasuk, batasTerlambatMenit: batas, jamBatasBelumAbsen: jamBatas });
+  set.headers.location = `/admin/pengaturan?pesan=${encodeURIComponent(`Pengaturan disimpan: jam masuk sekolah ${jamMasuk}, batas terlambat ${batas} menit, jam batas Belum Absen ${jamBatas}.`)}`;
   set.status = 302;
   return '';
 });

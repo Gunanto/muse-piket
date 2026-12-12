@@ -37,7 +37,7 @@ for (const f of readdirSync(migDir).filter((x) => x.endsWith('.sql')).sort()) {
 for (const f of readdirSync(migDir).filter((x) => x.endsWith('.sql')).sort()) {
   await conn.query(readFileSync(`${migDir}/${f}`, 'utf8'));
 }
-check('migrasi 001-006 jalan dua kali (idempotent)', true);
+check('migrasi 001-008 jalan dua kali (idempotent)', true);
 
 const { hashPassword, sha256 } = await import('../src/auth');
 const hash = await hashPassword('sandi-uji-123');
@@ -80,10 +80,10 @@ await buatSesi(hilangUserId, 'token-hilang-uji');
 
 // ---------- Directory tiruan ----------
 const profiles: Record<string, any> = {
-  '101': { sub: '101', name: 'Guru Satu', username: '19850101', roles: ['guru'], status: 'aktif', jenis_kelamin: 'L', identities: [{ type: 'NIP', value: '19850101' }], parents: [] },
-  '201': { sub: '201', name: 'Murid Satu', username: '0137920731', roles: ['murid'], status: 'aktif', jenis_kelamin: 'L', identities: [{ type: 'NIS', value: '0137920731' }, { type: 'NISN', value: '0137920731' }], parents: [{ sub: '301', name: 'Ibu Satu', username: 'ibu@example.com', relation: 'Ibu' }] },
-  '202': { sub: '202', name: 'Murid Dua', username: '2026002', roles: ['murid'], status: 'aktif', jenis_kelamin: 'P', identities: [{ type: 'NIS', value: '2026002' }], parents: [] },
-  '301': { sub: '301', name: 'Ibu Satu', username: 'ibu@example.com', roles: ['ortu'], status: 'aktif', identities: [], parents: [] },
+  '101': { sub: '101', name: 'Guru Satu', username: '19850101', roles: ['guru'], status: 'aktif', phone: '081200010101', jenis_kelamin: 'L', identities: [{ type: 'NIP', value: '19850101' }], parents: [] },
+  '201': { sub: '201', name: 'Murid Satu', username: '0137920731', roles: ['murid'], status: 'aktif', phone: '081200020201', jenis_kelamin: 'L', identities: [{ type: 'NIS', value: '0137920731' }, { type: 'NISN', value: '0137920731' }], parents: [{ sub: '301', name: 'Ibu Satu', username: 'ibu@example.com', relation: 'Ibu', phone: '081200030301' }] },
+  '202': { sub: '202', name: 'Murid Dua', username: '2026002', roles: ['murid'], status: 'aktif', phone: null, jenis_kelamin: 'P', identities: [{ type: 'NIS', value: '2026002' }], parents: [] },
+  '301': { sub: '301', name: 'Ibu Satu', username: 'ibu@example.com', roles: ['ortu'], status: 'aktif', phone: '081200030301', identities: [], parents: [] },
 };
 const mockFetch = async (url: string, init?: any): Promise<Response> => {
   const u = new URL(url);
@@ -102,12 +102,12 @@ const mockFetch = async (url: string, init?: any): Promise<Response> => {
   }
   if (u.pathname === '/api/directory/classes') {
     return json({ classes: [
-      { id: 11, period_id: 1, code: '7.1', name: '7.1', status: 'ACTIVE', wali: { sub: '101', name: 'Guru Satu', username: '19850101' } },
+      { id: 11, period_id: 1, code: '7.1', name: '7.1', status: 'ACTIVE', wali: { sub: '101', name: 'Guru Satu', username: '19850101', phone: '081200010101' } },
       { id: 12, period_id: 1, code: '7.2', name: '7.2', status: 'ACTIVE', wali: null },
     ] });
   }
   if (u.pathname === '/api/directory/teachers') {
-    return json({ teachers: [{ sub: '101', name: 'Guru Satu', username: '19850101', nip: '19850101', subject: { id: 1, code: 'MTK', name: 'Matematika' }, class: { id: 11, code: '7.1' } }] });
+    return json({ teachers: [{ sub: '101', name: 'Guru Satu', username: '19850101', nip: '19850101', phone: '081200010101', subject: { id: 1, code: 'MTK', name: 'Matematika' }, class: { id: 11, code: '7.1' } }] });
   }
   if (u.pathname === '/api/directory/mentor-assignments') return json({ mentors: [] });
   if (u.pathname === '/api/directory/student-enrollments') {
@@ -118,10 +118,10 @@ const mockFetch = async (url: string, init?: any): Promise<Response> => {
     ] });
   }
   if (u.pathname === '/api/directory/classes/11/students') {
-    return json({ students: [{ sub: '201', name: 'Murid Satu', username: '0137920731', nis: '0137920731' }] });
+    return json({ students: [{ sub: '201', name: 'Murid Satu', username: '0137920731', nis: '0137920731', phone: '081200020201' }] });
   }
   if (u.pathname === '/api/directory/classes/12/students') {
-    return json({ students: [{ sub: '202', name: 'Murid Dua', username: '2026002', nis: '2026002' }] });
+    return json({ students: [{ sub: '202', name: 'Murid Dua', username: '2026002', nis: '2026002', phone: null }] });
   }
   const m = u.pathname.match(/^\/api\/directory\/users\/(\d+)$/);
   if (m && profiles[m[1]]) return json({ user: profiles[m[1]] });
@@ -194,6 +194,10 @@ check('murid baru + akun MURID dibuat', !!murid2 && !!murid2.user_id);
 const ortu = await satu("SELECT * FROM users WHERE peran = 'ORTU'");
 const relasi = await satu('SELECT * FROM ortu_murid WHERE ortu_user_id = ? AND murid_id = ?', [ortu?.id, murid1.id]);
 check('ortu + relasi Ibu dibuat', !!ortu && relasi?.hubungan === 'Ibu');
+check('phone pusat tersimpan: guru, murid, ortu; murid tanpa nomor null',
+  guru.phone === '081200010101' && murid1User.phone === '081200020201' &&
+  ortu.phone === '081200030301' &&
+  (await satu('SELECT phone FROM users WHERE id = ?', [murid2.user_id])).phone === null);
 const hilang = await satu('SELECT * FROM murid WHERE central_id = 999');
 const hilangUser = await satu('SELECT * FROM users WHERE id = ?', [hilangUserId]);
 check('murid hilang dinonaktifkan, tidak dihapus, kartu QR utuh, sesi dicabut',

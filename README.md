@@ -52,7 +52,9 @@ sub-menu Admin + impor CSV jadwal piket SELESAI di 1.3.0;
 dicabut dari GezyPiket, milik GezyTeach; lihat bagian Absensi harian);
 **absensi manual halaman kelas H/S/I/A default H SELESAI di 1.5.0**;
 **izin meninggalkan sekolah SELESAI di 1.6.0** (lihat bagian
-Izin Meninggalkan Sekolah).
+Izin Meninggalkan Sekolah);
+**kirim WA per murid "Perlu Dihubungi" SELESAI di 1.7.0** (lihat
+bagian Perlu Dihubungi).
 
 ## SSO GezyLogin (1.1.0)
 
@@ -102,8 +104,10 @@ sama dengan GezyTeach: token `client_credentials` scope
 aktif, kelas (kode kanonis `7.1` dicocokkan ke nama lokal `7-1`/
 `VII-1` dsb; nama tampil lokal tidak diganti) + wali kelas, guru/staf
 (penugasan + wali kelas + guru wali), murid enrolmen aktif + akun
-MURID-nya, ortu + relasi ortu-murid. Pusat menang untuk data master
-itu: nama, peran, kelas, dan status aktif mengikuti pusat; pengguna
+MURID-nya, ortu + relasi ortu-murid, termasuk **nomor HP (`phone`)**
+guru/murid/ortu untuk WA Perlu Dihubungi (1.7.0). Pusat menang untuk
+data master itu: nama, peran, kelas, nomor HP (termasuk yang
+dikosongkan), dan status aktif mengikuti pusat; pengguna
 yang dinonaktifkan pusat dinonaktifkan lokal dan sesinya dicabut.
 
 Yang aman, tidak disentuh sync: jadwal piket, kartu QR, sesi
@@ -234,6 +238,51 @@ Cara kerja:
   atau admin; guru lain melihat daftar; murid/ortu hanya melihat
   izin dirinya/anaknya di portal.
 
+## Perlu Dihubungi — kirim WA per murid (1.7.0)
+
+Menu **Perlu Dihubungi** untuk guru piket: daftar murid hari ini yang
+perlu dikabari orang tuanya — **Belum Absen sesudah jam batas**
+(Admin → Pengaturan, bawaan 08:00), **Alpa**, dan **Terlambat** —
+dengan filter kelas/status. Tiap murid ada tombol **WA** ke orang
+tua (beberapa ortu = beberapa tombol pilihan) dan ke murid bila
+nomornya ada. Tombol membuka WhatsApp (`wa.me`) dengan teks sopan
+siap kirim per status, menyebut nama murid, kelas, tanggal, status,
+nama sekolah, dan guru piket; teks masih bisa disunting di WhatsApp
+sebelum dikirim. Ini kirim **per murid oleh guru piket** — bukan
+kirim massal otomatis, bukan gateway tidak resmi. Tombol WA yang
+sama ada di daftar/detail **Izin Pulang** untuk mengabari ortu
+(kategori + jam keluar + penjemput).
+
+**Prasyarat nomor — baca ini dulu.** Nomor HP berasal dari database
+**GezyLogin pusat** (keputusan Pak Gun 12 Des 2026): isi nomor HP
+guru/murid/ortu di GezyLogin, deploy GezyLogin yang mengekspos
+`phone` di Directory API, lalu di GezyPiket jalankan **Admin →
+Sinkronisasi** supaya nomor tersimpan lokal (`users.phone`, migrasi
+008; pusat menang termasuk nomor yang dikosongkan). Selama data ortu
+di pusat masih kosong, daftar tetap tampil dan tiap murid tertulis
+jelas **"nomor belum ada di pusat"** / "Orang tua belum terhubung di
+pusat" — bukan error. Nomor yang tidak valid (mis. telepon rumah)
+tertulis "tidak bisa di-WA" beserta alasannya; betulkan di pusat,
+lalu Sinkronisasi lagi. Nomor tampil tersamar sebagian
+(`0812••••789`); tombolnya menuju nomor yang benar.
+
+**Catatan sudah dihubungi.** Menekan tombol WA melewati endpoint
+GezyPiket yang mencatat dulu (murid, tanggal, jenis/status, tujuan
+ortu/murid + namanya, oleh guru siapa, jam berapa) lalu mengalihkan
+ke `wa.me` di tab baru. Daftar menampilkan **"Sudah dihubungi oleh
+X jam HH:MM"** sesudah halaman dimuat ulang, supaya guru piket lain
+tidak dobel menghubungi; muridnya tidak hilang, hanya ditandai, dan
+tetap boleh dihubungi lagi bila perlu. Klik ganda orang yang sama
+dalam 2 menit tidak mencatat dobel. Status diperiksa ulang server
+saat klik: bila murid ternyata sudah hadir, pesan basi tidak
+dikirim. Semua klik juga tercatat di log aktivitas (nomor tersamar).
+
+**Wewenang**: guru piket bertugas hari ini + admin melihat dan
+menghubungi semua kelas; **wali kelas melihat dan boleh menghubungi
+murid kelasnya sendiri**; guru lain tidak; murid/ortu 403. Beranda
+menampilkan ringkasan Perlu Dihubungi (total + belum dihubungi)
+untuk piket/admin/wali, dan Absensi Siswa menautkan ke daftar ini.
+
 ## Menu Admin + impor jadwal piket
 
 Tugas admin dipecah jadi sub-menu. `/admin` adalah landing berisi
@@ -246,8 +295,8 @@ Tugas admin dipecah jadi sub-menu. `/admin` adalah landing berisi
 4. **Pengguna** (`/admin/pengguna`) — tambah pengguna, daftar
    pengguna, impor murid CSV.
 5. **Kelas** (`/admin/kelas`) — tambah kelas, daftar kelas + wali.
-6. **Pengaturan** (`/admin/pengaturan`) — jam masuk sekolah +
-   batas terlambat.
+6. **Pengaturan** (`/admin/pengaturan`) — jam masuk sekolah,
+   batas terlambat, jam batas Belum Absen untuk Perlu Dihubungi.
 
 Jadwal piket adalah data operasional lokal — tidak ada di GezyLogin
 pusat, jadi tidak ikut sinkronisasi. Diisi lewat impor CSV (tempel

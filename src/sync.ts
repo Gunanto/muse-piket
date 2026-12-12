@@ -28,6 +28,13 @@
 // terapkan, hanya tanpa menulis data master (baris riwayat sync_runs
 // tetap dicatat). Sync berjalan di latar belakang: menarik profil
 // ~800 murid bisa lama, request HTTP tidak boleh menggantung.
+//
+// Nomor HP/WA (1.7.0): kontrak Directory field `phone` string|null
+// pada semua bentuk pengguna (profil, parents[], guru penugasan/
+// wali, siswa kelas). Disimpan apa adanya ke users.phone untuk guru,
+// murid, dan ortu — pusat menang termasuk dikosongkan. Field phone
+// yang TIDAK ADA sama sekali (GezyLogin lama / fallback tanpa phone)
+// tidak mengosongkan nomor lokal; hanya null eksplisit yang menang.
 
 import { randomBytes } from 'node:crypto';
 import { q, q1, type Row } from './db';
@@ -270,7 +277,7 @@ export interface DirectoryClass {
   code: string;
   name: string;
   status?: string;
-  wali?: { sub: string; name: string; username: string } | null;
+  wali?: { sub: string; name: string; username: string; phone?: string | null } | null;
 }
 
 export interface DirectoryProfile {
@@ -279,10 +286,28 @@ export interface DirectoryProfile {
   username: string;
   roles: string[];
   status?: string;
+  /** Nomor HP pusat (1.7.0); null = belum diisi di pusat. */
+  phone?: string | null;
   jenis_kelamin?: string | null;
   identities?: { type: string; value: string }[];
-  parents?: { sub: string; name: string; username: string; relation: string | null }[];
-  children?: { sub: string; name: string; username: string; relation: string | null }[];
+  parents?: { sub: string; name: string; username: string; relation: string | null; phone?: string | null }[];
+  children?: { sub: string; name: string; username: string; relation: string | null; phone?: string | null }[];
+}
+
+/**
+ * Nomor phone yang berlaku sesudah sync: nilai pusat apa adanya
+ * (termasuk null = dikosongkan di pusat) BILA field-nya ada; bila
+ * field tidak ada sama sekali, nomor lokal dipertahankan.
+ */
+export function phoneDariPusat(
+  profile: DirectoryProfile,
+  phoneLokal: string | null | undefined,
+): string | null {
+  if (!Object.prototype.hasOwnProperty.call(profile, 'phone')) {
+    return phoneLokal ?? null;
+  }
+  const v = String(profile.phone ?? '').trim().slice(0, 32);
+  return v || null;
 }
 
 export type EntityCounts = { dibuat: number; diperbarui: number; dilewati: number; gagal: number };
@@ -405,12 +430,13 @@ async function upsertUser(
     }
     const id = await insertRow(
       ctx,
-      'INSERT INTO users (username, password_hash, nama, peran, aktif, harus_ganti_sandi, gezylogin_sub) VALUES (?, ?, ?, ?, 1, 0, ?)',
-      [profile.username, ctx.write ? await hashSandiAcak(ctx) : 'simulasi', profile.name, peranTarget, sub],
+      'INSERT INTO users (username, password_hash, nama, peran, aktif, harus_ganti_sandi, gezylogin_sub, phone) VALUES (?, ?, ?, ?, 1, 0, ?, ?)',
+      [profile.username, ctx.write ? await hashSandiAcak(ctx) : 'simulasi', profile.name, peranTarget, sub, phoneDariPusat(profile, null)],
     );
     row = {
       id, username: profile.username, nama: profile.name, peran: peranTarget,
       aktif: 1, harus_ganti_sandi: 0, gezylogin_sub: sub,
+      phone: phoneDariPusat(profile, null),
     };
     ctx.users.push(row);
     ctx.matchedUserIds.add(id);
@@ -434,25 +460,28 @@ async function upsertUser(
       usernameBaru = profile.username;
     }
   }
+  const phoneBaru = phoneDariPusat(profile, row.phone);
   const berubah =
     row.nama !== profile.name ||
     row.aktif !== aktifBaru ||
     row.gezylogin_sub !== sub ||
-    row.username !== usernameBaru;
+    row.username !== usernameBaru ||
+    (row.phone ?? null) !== phoneBaru;
   if (!berubah) {
     bump(ctx.counts, grup, 'dilewati');
     return row;
   }
   await updateRow(
     ctx,
-    'UPDATE users SET nama = ?, aktif = ?, gezylogin_sub = ?, username = ? WHERE id = ?',
-    [profile.name, aktifBaru, sub, usernameBaru, row.id],
+    'UPDATE users SET nama = ?, aktif = ?, gezylogin_sub = ?, username = ?, phone = ? WHERE id = ?',
+    [profile.name, aktifBaru, sub, usernameBaru, phoneBaru, row.id],
   );
   const wasAktif = row.aktif;
   row.nama = profile.name;
   row.aktif = aktifBaru;
   row.gezylogin_sub = sub;
   row.username = usernameBaru;
+  row.phone = phoneBaru;
   if (wasAktif && !aktifBaru) await revokeSessions(ctx, row.id);
   bump(ctx.counts, grup, 'diperbarui');
   return row;
@@ -625,6 +654,7 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
         staffFallback.set(String(t.sub), {
           sub: String(t.sub), name: t.name, username: t.username, roles: ['guru'],
           identities: t.nip ? [{ type: 'NIP', value: t.nip }] : [],
+          ...('phone' in t ? { phone: t.phone ?? null } : {}),
         });
       }
     }
@@ -632,13 +662,18 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
       if (c.wali && !staffFallback.has(String(c.wali.sub))) {
         staffFallback.set(String(c.wali.sub), {
           sub: String(c.wali.sub), name: c.wali.name, username: c.wali.username, roles: ['guru'],
+          ...('phone' in c.wali ? { phone: c.wali.phone ?? null } : {}),
         });
       }
     }
     for (const m of dirMentors as any[]) {
       const sub = String(m.mentor_user_id);
       if (!staffFallback.has(sub)) {
-        staffFallback.set(sub, { sub, name: m.mentor_nama ?? sub, username: sub, roles: ['guru'] });
+        staffFallback.set(sub, {
+          sub, name: m.mentor_nama ?? sub, username: sub, roles: ['guru'],
+          ...('phone' in m ? { phone: m.phone ?? null } : {}),
+          ...('mentor_phone' in m ? { phone: m.mentor_phone ?? null } : {}),
+        });
       }
     }
     const staffProfiles = await fetchProfiles(
@@ -680,6 +715,7 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
           studentFallback.set(String(s.sub), {
             sub: String(s.sub), name: s.name, username: s.username, roles: ['murid'],
             identities: s.nis ? [{ type: 'NIS', value: s.nis }] : [],
+            ...('phone' in s ? { phone: s.phone ?? null } : {}),
           });
         }
       }
@@ -689,6 +725,7 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
       if (!studentFallback.has(sub)) {
         studentFallback.set(sub, {
           sub, name: e.student_nama ?? sub, username: sub, roles: ['murid'],
+          ...('phone' in e ? { phone: e.phone ?? null } : {}),
         });
       }
     }
@@ -713,6 +750,7 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
         if (!ortuFallback.has(String(parent.sub))) {
           ortuFallback.set(String(parent.sub), {
             sub: String(parent.sub), name: parent.name, username: parent.username, roles: ['ortu'],
+            ...('phone' in parent ? { phone: parent.phone ?? null } : {}),
           });
         }
         relasiPusat.push({
@@ -963,12 +1001,13 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
         if (!userRow) {
           const id = await insertRow(
             ctx,
-            'INSERT INTO users (username, password_hash, nama, peran, aktif, harus_ganti_sandi, gezylogin_sub) VALUES (?, ?, ?, \'MURID\', ?, 0, ?)',
-            [profile.username, ctx.write ? await hashSandiAcak(ctx) : 'simulasi', profile.name, aktifPusat, sub],
+            'INSERT INTO users (username, password_hash, nama, peran, aktif, harus_ganti_sandi, gezylogin_sub, phone) VALUES (?, ?, ?, \'MURID\', ?, 0, ?, ?)',
+            [profile.username, ctx.write ? await hashSandiAcak(ctx) : 'simulasi', profile.name, aktifPusat, sub, phoneDariPusat(profile, null)],
           );
           userRow = {
             id, username: profile.username, nama: profile.name, peran: 'MURID',
             aktif: aktifPusat, harus_ganti_sandi: 0, gezylogin_sub: sub,
+            phone: phoneDariPusat(profile, null),
           };
           ctx.users.push(userRow);
           userBerubah = true;
@@ -983,20 +1022,23 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
               pesan: `Username pusat ${profile.username} sudah dipakai pengguna GezyPiket lain (${usernamePemilik.nama}). Username akun murid dipertahankan ${userRow.username}.`,
             });
           }
+          const phoneBaru = phoneDariPusat(profile, userRow.phone);
           userBerubah =
             userRow.nama !== profile.name ||
             userRow.aktif !== aktifPusat ||
             userRow.gezylogin_sub !== sub ||
-            userRow.username !== usernameBaru;
+            userRow.username !== usernameBaru ||
+            (userRow.phone ?? null) !== phoneBaru;
           if (userBerubah) {
             await updateRow(
               ctx,
-              'UPDATE users SET nama = ?, aktif = ?, gezylogin_sub = ?, username = ? WHERE id = ?',
-              [profile.name, aktifPusat, sub, usernameBaru, userRow.id],
+              'UPDATE users SET nama = ?, aktif = ?, gezylogin_sub = ?, username = ?, phone = ? WHERE id = ?',
+              [profile.name, aktifPusat, sub, usernameBaru, phoneBaru, userRow.id],
             );
             const wasAktif = userRow.aktif;
             Object.assign(userRow, {
-              nama: profile.name, aktif: aktifPusat, gezylogin_sub: sub, username: usernameBaru,
+              nama: profile.name, aktif: aktifPusat, gezylogin_sub: sub,
+              username: usernameBaru, phone: phoneBaru,
             });
             if (wasAktif && !aktifPusat) await revokeSessions(ctx, userRow.id);
           }
