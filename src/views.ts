@@ -4,7 +4,7 @@ import { esc, type Row } from './db';
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.4.0';
+export const APP_VERSION = '1.5.0';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -53,6 +53,23 @@ th{color:var(--muted);font-size:13px}
 .subnav a.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
 .kisi-admin{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
 .kisi-admin .card{margin-bottom:0}
+.murid-absen{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line)}
+.murid-absen .identitas{min-width:150px;flex:1}
+.status-pilih{display:flex;gap:6px;flex-wrap:wrap}
+.status-pilih label{margin:0;cursor:pointer}
+.status-pilih input{position:absolute;opacity:0;width:1px;height:1px}
+.status-pilih .tombol{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:54px;min-height:48px;padding:5px 8px;border:1px solid var(--line);border-radius:10px;background:var(--card2);color:var(--muted);line-height:1.15}
+.status-pilih .tombol b{font-size:17px;color:var(--text)}
+.status-pilih .tombol small{font-size:11px}
+.status-pilih label:has(input:checked) .tombol{color:#fff;border-color:transparent}
+.status-pilih label:has(input:checked) .tombol b{color:#fff}
+.status-pilih label[data-status="HADIR"]:has(input:checked) .tombol{background:var(--ok)}
+.status-pilih label[data-status="SAKIT"]:has(input:checked) .tombol{background:var(--warn)}
+.status-pilih label[data-status="IZIN"]:has(input:checked) .tombol{background:var(--accent)}
+.status-pilih label[data-status="ALPA"]:has(input:checked) .tombol{background:var(--bad)}
+.status-pilih label[data-status="TERLAMBAT"]:has(input:checked) .tombol{background:var(--warn)}
+.status-pilih label:has(input:focus-visible) .tombol{outline:2px solid var(--accent2);outline-offset:2px}
+.status-pilih label:has(input:disabled){cursor:default;opacity:.75}
 .tabel-gulir{max-height:520px;overflow:auto}
 .tabel-gulir th{position:sticky;top:0;background:var(--card)}
 .check{display:flex;gap:10px;align-items:flex-start;margin:12px 0;font-size:15px;color:var(--text)}
@@ -223,7 +240,7 @@ export function dashboardPage(user: Row, data: any): string {
   </table></div>`
     : '';
   return `<div class="card"><h1>Halo, ${esc(user.nama)}</h1><p class="muted">${kartu[user.peran] || ''}</p></div>
-  ${data.piketHariIni ? `<div class="card"><h2>${data.piketCadangan ? 'Anda piket cadangan hari ini (admin)' : 'Anda piket hari ini'}</h2><p>Lihat <a href="/absensi">Absensi Siswa</a> untuk koreksi manual dan daftar Belum Absen.</p></div>` : ''}
+  ${data.piketHariIni ? `<div class="card"><h2>${data.piketCadangan ? 'Anda piket cadangan hari ini (admin)' : 'Anda piket hari ini'}</h2><p>Buka <a href="/absensi">Absensi Siswa</a> untuk absensi manual halaman kelas (tandai H/S/I/A, bawaan H) dan daftar Belum Absen.</p></div>` : ''}
   ${data.belumAbsen !== undefined ? `<div class="card"><h2>Belum absen hari ini</h2><p class="big">${data.belumAbsen}</p><p class="muted">murid aktif belum berstatus akhir hari ini (bukan Alpa). Status akhir diputuskan guru piket bertugas.</p><a class="btn" href="/absensi?filter=belum">Buka Absensi Siswa</a></div>` : ''}
   ${ringkasan}
   ${kelasWali}

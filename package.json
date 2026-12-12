@@ -26,5 +26,5 @@
     "verify:absensi-harian": "DB_NAME=muse_piket_harian_test bun run scripts/verify-absensi-harian.ts"
   },
   "type": "module",
-  "version": "1.4.0"
+  "version": "1.5.0"
 }

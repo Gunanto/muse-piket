@@ -16,9 +16,12 @@ Dua mode absensi harian dalam satu data:
 1. Guru scan kartu QR murid pakai HP — tanpa memilih jadwal/kelas.
    Kartu dikenali, sesi harian kelas murid itu dibuka otomatis,
    statusnya Hadir/Terlambat menurut jam masuk sekolah.
-2. Input manual di halaman Absensi Siswa oleh guru piket bertugas —
-   untuk koreksi Sakit/Izin/Alpa dan memutuskan status akhir
-   Belum Absen. Guru lain hanya melihat.
+2. Absensi manual halaman kelas di Absensi Siswa oleh guru piket
+   bertugas (sejak 1.5.0, ala GezyTeach): pilih kelas + tanggal,
+   tandai **H** Hadir / **S** Sakit / **I** Izin / **A** Alpa per
+   murid, Simpan sekali untuk sekelas. Murid yang masih Belum Absen
+   tampil terpilih **H** sebagai bawaan tampilan — guru piket
+   tinggal mengubah yang Sakit/Izin/Alpa. Guru lain hanya melihat.
 
 Sesi absensi = satu kelas pada satu tanggal. Murid yang belum
 terpindai/terkoreksi tetap **Belum absen**, tidak pernah otomatis
@@ -46,7 +49,8 @@ Fase 3: SSO GezyLogin SELESAI di 1.1.0 (lihat bagian SSO di bawah);
 sinkronisasi data master SELESAI di 1.2.0 (lihat bagian Sinkronisasi);
 sub-menu Admin + impor CSV jadwal piket SELESAI di 1.3.0;
 **absensi harian per kelas SELESAI di 1.4.0** (jadwal pelajaran
-dicabut dari GezyPiket, milik GezyTeach; lihat bagian Absensi harian).
+dicabut dari GezyPiket, milik GezyTeach; lihat bagian Absensi harian);
+**absensi manual halaman kelas H/S/I/A default H SELESAI di 1.5.0**.
 
 ## SSO GezyLogin (1.1.0)
 
@@ -154,11 +158,26 @@ Cara kerja:
   tercatat Terlambat; tepat pada batas masih Hadir. Pengaturan
   dipotret saat sesi dibuka, jadi perubahan pengaturan berlaku untuk
   sesi yang dibuka sesudahnya.
-- **Absensi Siswa**: pilih kelas + tanggal (+ filter Semua / Belum
-  absen saja / Sudah tercatat). Di atasnya ringkasan Belum Absen
-  semua kelas hari itu. Koreksi manual Sakit/Izin/Alpa/Hadir dan
-  status akhir Belum Absen hanya oleh **guru piket bertugas tanggal
-  itu** (admin cadangan); guru lain lihat saja.
+- **Absensi Siswa — halaman kelas** (1.5.0): pilih kelas + tanggal
+  (+ filter Semua / Belum absen saja / Sudah tercatat). Di atasnya
+  ringkasan Belum Absen semua kelas hari itu. Daftar murid kelas
+  dengan tombol **H** Hadir / **S** Sakit / **I** Izin / **A** Alpa
+  per murid (target sentuh besar untuk HP), nama + NIS tampil.
+  Murid yang masih **Belum Absen tampil terpilih H** — itu bawaan
+  **tampilan saja**: database tetap Belum Absen sampai guru piket
+  menekan **Simpan Absensi Kelas** dan mengonfirmasi ringkasan
+  hitungannya (H sekian, S sekian, I sekian, A sekian, termasuk
+  berapa murid Belum Absen yang dinyatakan Hadir). Jadi tidak ada
+  auto-Hadir diam-diam, sama seperti tidak ada auto-Alpa. Murid
+  hasil scan tampil apa adanya dengan tanda QR + jam scan;
+  **Terlambat tetap Terlambat** dan tidak ditimpa bawaan H —
+  mengubahnya harus eksplisit, dan jam scan asalnya tetap tercatat.
+  Simpan massal satu transaksi, tercatat di log aktivitas dengan
+  ringkasan hitungan; sesudah simpan halaman menampilkan hitungan
+  akhir kelas itu. Hanya **guru piket bertugas tanggal itu**
+  (admin cadangan) yang boleh menyimpan — termasuk koreksi tanggal
+  lampau oleh guru yang piket pada hari-dalam-minggu tanggal
+  tersebut; guru lain lihat saja, wali kelas melihat kelasnya.
 - **Beranda**: Belum absen hari ini dihitung dari semua murid aktif
   yang belum berstatus akhir (termasuk kelas yang sesinya belum
   dibuka), ringkasan Hadir/Terlambat/Sakit/Izin/Alpa sekolah, status

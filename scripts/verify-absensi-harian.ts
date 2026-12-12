@@ -87,6 +87,13 @@ const murid1 = await buatMurid('9000001', 'Murid Satu', kelas1);
 const murid2 = await buatMurid('9000002', 'Murid Dua', kelas1);
 const murid3 = await buatMurid('9000003', 'Murid Tiga', kelas1);
 const muridLain = await buatMurid('9000101', 'Murid Kelas Lain', kelas2);
+// Murid kelas 7-2 untuk absensi manual halaman kelas (1.5.0):
+// satu hasil scan Terlambat + empat Belum Absen (H/S/I/A).
+const muridTelat = await buatMurid('9000102', 'Murid Scan Telat', kelas2);
+const muridManualH = await buatMurid('9000103', 'Murid Manual Hadir', kelas2);
+const muridManualS = await buatMurid('9000104', 'Murid Manual Sakit', kelas2);
+const muridManualI = await buatMurid('9000105', 'Murid Manual Izin', kelas2);
+const muridManualA = await buatMurid('9000106', 'Murid Manual Alpa', kelas2);
 const ortuId = await buatUser('ortu-uji', 'Ortu Uji', 'ORTU');
 await conn.query(
   "INSERT INTO ortu_murid (ortu_user_id, murid_id, hubungan) VALUES (?, ?, 'Ibu')",
@@ -194,7 +201,7 @@ const scanLain = await postJson('/api/scan', {
   token: muridLain.token, clientScanId: 'h-3', scannedAt: `${kemarin}T06:50:00+07:00`,
 });
 check('scan murid kelas lain masuk sesi kelasnya',
-  scanLain.json?.hasil === 'HADIR' && scanLain.json?.kelas === '7-2' && scanLain.json?.total === 1);
+  scanLain.json?.hasil === 'HADIR' && scanLain.json?.kelas === '7-2' && scanLain.json?.total === 6);
 check('sesi harian unik per kelas per tanggal',
   (await hitung(
     'SELECT COUNT(*) n FROM sesi_absensi WHERE jadwal_id IS NULL AND tanggal = ?', [kemarin],
@@ -205,15 +212,16 @@ const absensi = await get(`/absensi?kelasId=${kelas1}&tanggal=${tgl}`);
 check('absensi siswa pilih kelas+tanggal menampilkan murid + ringkasan sekolah',
   absensi.status === 200 && absensi.text.includes('Murid Satu') &&
   absensi.text.includes('Belum absen hari ini — semua kelas'));
-check('guru biasa lihat saja (select nonaktif + penjelasan piket)',
-  absensi.text.includes('disabled') && absensi.text.includes('bukan guru piket bertugas'));
+check('guru biasa lihat saja (tombol status nonaktif + penjelasan piket)',
+  absensi.text.includes(' disabled>') && absensi.text.includes('bukan guru piket bertugas'));
 const absensiBelum = await get(`/absensi?kelasId=${kelas1}&tanggal=${kemarin}&filter=belum`);
 check('filter belum absen hanya menampilkan yang belum',
   absensiBelum.text.includes('Murid Tiga') && !absensiBelum.text.includes('>Murid Satu<'));
 const absensiPiket = await get(`/absensi?kelasId=${kelas1}&tanggal=${tgl}`, 'token-piket');
 check('guru piket bertugas boleh koreksi (form aktif)',
   absensiPiket.text.includes('Anda guru piket bertugas') &&
-  !absensiPiket.text.includes('disabled'));
+  absensiPiket.text.includes('Simpan Absensi Kelas') &&
+  !absensiPiket.text.includes(' disabled>'));
 
 // Koreksi manual lewat form piket: Murid Tiga Sakit hari ini.
 const [sesiRows]: any = await conn.query(
@@ -237,6 +245,128 @@ const simpanGuru = await postForm('/absensi/simpan', {
   sesiId: String(sesiHariIni), [`st_${murid1.muridId}`]: 'ALPA',
 }, 'token-guru');
 check('koreksi manual guru biasa ditolak 403', simpanGuru.status === 403);
+
+// ---------- 3b) Absensi manual halaman kelas H/S/I/A default H (1.5.0) ----------
+// Scan Terlambat hari ini di kelas 7-2; empat murid lain Belum Absen.
+const scanTelatHariIni = await postJson('/api/scan', {
+  token: muridTelat.token, clientScanId: 'h-5', scannedAt: `${tgl}T07:11:00+07:00`,
+});
+check('scan hari ini lewat batas = TERLAMBAT (bahan halaman kelas)',
+  scanTelatHariIni.json?.hasil === 'TERLAMBAT');
+const [sesi2Rows]: any = await conn.query(
+  'SELECT id FROM sesi_absensi WHERE kelas_harian_id = ? AND tanggal = ?', [kelas2, tgl],
+);
+const sesiKelas2 = Number(sesi2Rows[0].id);
+const halamanKelas = await get(`/absensi?kelasId=${kelas2}&tanggal=${tgl}`, 'token-piket');
+check('halaman kelas: tombol H/S/I/A + label lengkap tampil',
+  halamanKelas.status === 200 &&
+  halamanKelas.text.includes('<b>H</b><small>Hadir</small>') &&
+  halamanKelas.text.includes('<b>S</b><small>Sakit</small>') &&
+  halamanKelas.text.includes('<b>I</b><small>Izin</small>') &&
+  halamanKelas.text.includes('<b>A</b><small>Alpa</small>'));
+check('murid Belum Absen tampil terpilih H + tanda Belum absen (default tampilan)',
+  halamanKelas.text.includes(
+    `name="st_${muridManualH.muridId}" value="HADIR" checked`) &&
+  halamanKelas.text.includes('Belum absen') &&
+  halamanKelas.text.includes('belum tersimpan'));
+check('murid scan Terlambat tampil T terpilih + jam scan, tidak ditimpa H',
+  halamanKelas.text.includes(
+    `name="st_${muridTelat.muridId}" value="TERLAMBAT" checked`) &&
+  halamanKelas.text.includes('scan 07:11'));
+check('membuka halaman kelas TIDAK menulis Hadir (DB tetap BELUM_ABSEN)',
+  (await hitung(
+    "SELECT COUNT(*) n FROM kehadiran WHERE sesi_id = ? AND status = 'BELUM_ABSEN'",
+    [sesiKelas2],
+  )) === 5);
+check('ringkasan akan disimpan + konfirmasi tampil sebelum Simpan',
+  halamanKelas.text.includes('Akan disimpan (6 murid tampil)') &&
+  halamanKelas.text.includes('konfirmasiSimpan'));
+const halamanKelasGuru = await get(`/absensi?kelasId=${kelas2}&tanggal=${tgl}`);
+check('halaman kelas guru biasa lihat saja (radio nonaktif)',
+  halamanKelasGuru.text.includes(' disabled>') &&
+  !halamanKelasGuru.text.includes('Simpan Absensi Kelas'));
+
+const belumSebelumSimpan = JSON.parse(
+  (await get(`/api/absensi/ringkasan?tanggal=${tgl}`, 'token-piket')).text,
+);
+const simpanKelas = await postForm('/absensi/simpan', {
+  sesiId: String(sesiKelas2),
+  [`st_${muridLain.muridId}`]: 'HADIR',
+  [`st_${muridTelat.muridId}`]: 'TERLAMBAT',
+  [`st_${muridManualH.muridId}`]: 'HADIR',
+  [`st_${muridManualS.muridId}`]: 'SAKIT',
+  [`st_${muridManualI.muridId}`]: 'IZIN',
+  [`st_${muridManualA.muridId}`]: 'ALPA',
+});
+check('simpan massal halaman kelas kembali dengan tanda tersimpan',
+  simpanKelas.status === 302 &&
+  (simpanKelas.headers.get('location') || '').includes('tersimpan=1'));
+const [statusKelas2]: any = await conn.query(
+  `SELECT m.nis, kh.status, kh.sumber, kh.jam_hadir FROM kehadiran kh
+   JOIN murid m ON m.id = kh.murid_id WHERE kh.sesi_id = ? ORDER BY m.nis`,
+  [sesiKelas2],
+);
+const perNis = Object.fromEntries(statusKelas2.map((r: any) => [r.nis, r]));
+check('simpan massal H/S/I/A benar, tidak ada Belum Absen tersisa di kelas itu',
+  perNis['9000103'].status === 'HADIR' && perNis['9000104'].status === 'SAKIT' &&
+  perNis['9000105'].status === 'IZIN' && perNis['9000106'].status === 'ALPA' &&
+  statusKelas2.every((r: any) => r.status !== 'BELUM_ABSEN'));
+check('scan Terlambat tidak tertimpa: status, sumber SCAN, jam_hadir utuh',
+  perNis['9000102'].status === 'TERLAMBAT' && perNis['9000102'].sumber === 'SCAN' &&
+  String(perNis['9000102'].jam_hadir).startsWith('07:11'));
+check('log absensi_manual_kelas tercatat dengan ringkasan hitungan',
+  (await hitung(
+    "SELECT COUNT(*) n FROM log_aktivitas WHERE aksi = 'absensi_manual_kelas' AND entitas_id = ?",
+    [sesiKelas2],
+  )) === 1);
+const sesudahSimpan = await get(
+  `/absensi?kelasId=${kelas2}&tanggal=${tgl}&filter=semua&tersimpan=1`, 'token-piket',
+);
+check('sesudah simpan halaman menampilkan hasil + hitungan akhir kelas',
+  sesudahSimpan.text.includes('Tersimpan') &&
+  sesudahSimpan.text.includes('2 Hadir · 1 Terlambat · 1 Sakit · 1 Izin · 1 Alpa · 0 Belum absen'));
+const belumSesudahSimpan = JSON.parse(
+  (await get(`/api/absensi/ringkasan?tanggal=${tgl}`, 'token-piket')).text,
+);
+check('ringkasan sekolah konsisten: Belum Absen turun 5 sesudah simpan kelas',
+  belumSebelumSimpan.total.belum - belumSesudahSimpan.total.belum === 5);
+
+// Simpan ulang pilihan yang sama: idempoten, tanpa log koreksi baru.
+const logKoreksiSebelum = await hitung(
+  "SELECT COUNT(*) n FROM log_aktivitas WHERE aksi = 'koreksi_manual' AND entitas_id = ?",
+  [sesiKelas2],
+);
+await postForm('/absensi/simpan', {
+  sesiId: String(sesiKelas2),
+  [`st_${muridLain.muridId}`]: 'HADIR',
+  [`st_${muridTelat.muridId}`]: 'TERLAMBAT',
+  [`st_${muridManualH.muridId}`]: 'HADIR',
+  [`st_${muridManualS.muridId}`]: 'SAKIT',
+  [`st_${muridManualI.muridId}`]: 'IZIN',
+  [`st_${muridManualA.muridId}`]: 'ALPA',
+});
+check('simpan ulang idempoten: status sama, tanpa log koreksi baru, scan utuh',
+  (await hitung(
+    "SELECT COUNT(*) n FROM log_aktivitas WHERE aksi = 'koreksi_manual' AND entitas_id = ?",
+    [sesiKelas2],
+  )) === logKoreksiSebelum &&
+  (await hitung(
+    "SELECT COUNT(*) n FROM kehadiran WHERE sesi_id = ? AND murid_id = ? AND status = 'TERLAMBAT' AND sumber = 'SCAN'",
+    [sesiKelas2, muridTelat.muridId],
+  )) === 1);
+
+// Koreksi eksplisit murid scan: Terlambat -> Hadir, jam asal tetap.
+await postForm('/absensi/simpan', {
+  sesiId: String(sesiKelas2),
+  [`st_${muridTelat.muridId}`]: 'HADIR',
+});
+const [koreksiTelat]: any = await conn.query(
+  'SELECT status, sumber, jam_hadir FROM kehadiran WHERE sesi_id = ? AND murid_id = ?',
+  [sesiKelas2, muridTelat.muridId],
+);
+check('koreksi eksplisit Terlambat->Hadir boleh, jam scan asal tetap tercatat',
+  koreksiTelat[0].status === 'HADIR' && koreksiTelat[0].sumber === 'MANUAL' &&
+  String(koreksiTelat[0].jam_hadir).startsWith('07:11'));
 
 // ---------- 4) Rekap harian + CSV, legacy ikut terhitung ----------
 const rekap = await get(`/rekap?kelasId=${kelas1}&dari=${duaHariLalu}&sampai=${tgl}`);

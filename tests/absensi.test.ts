@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   parseJam, menitDariJam, isTerlambat, wibDariDate, waktuScan, tanggalValid,
+  statusTampilManual, hitungStatusManual,
 } from '../src/absensi';
 
 describe('parseJam', () => {
@@ -63,5 +64,24 @@ describe('tanggalValid', () => {
     expect(tanggalValid('12-12-2026')).toBe(false);
     expect(tanggalValid('')).toBe(false);
     expect(tanggalValid(null)).toBe(false);
+  });
+});
+
+describe('absensi manual halaman kelas (1.5.0)', () => {
+  test('default H hanya tampilan untuk BELUM_ABSEN', () => {
+    expect(statusTampilManual('BELUM_ABSEN')).toBe('HADIR');
+  });
+  test('status tercatat tampil apa adanya, Terlambat tidak ditimpa H', () => {
+    expect(statusTampilManual('HADIR')).toBe('HADIR');
+    expect(statusTampilManual('TERLAMBAT')).toBe('TERLAMBAT');
+    expect(statusTampilManual('SAKIT')).toBe('SAKIT');
+    expect(statusTampilManual('IZIN')).toBe('IZIN');
+    expect(statusTampilManual('ALPA')).toBe('ALPA');
+  });
+  test('hitungStatusManual untuk ringkasan/konfirmasi simpan', () => {
+    expect(hitungStatusManual(['HADIR', 'HADIR', 'TERLAMBAT', 'SAKIT', 'IZIN', 'ALPA', 'BELUM_ABSEN']))
+      .toEqual({ hadir: 2, terlambat: 1, sakit: 1, izin: 1, alpa: 1, belum: 1, total: 7 });
+    expect(hitungStatusManual([]))
+      .toEqual({ hadir: 0, terlambat: 0, sakit: 0, izin: 0, alpa: 0, belum: 0, total: 0 });
   });
 });

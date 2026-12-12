@@ -81,6 +81,61 @@ export function waktuScan(scannedAt: string | undefined, sekarang = new Date()):
   return wibDariDate(sekarang);
 }
 
+// ---------- Absensi manual halaman kelas (1.5.0) ----------
+// Halaman kelas ala GezyTeach: tombol H/S/I/A per murid, simpan
+// sekali sekelas. Aturan keras Pak Gun tetap berlaku: status awal
+// Belum Absen, tidak pernah auto-Alpa — dan default H di halaman
+// ini HANYA tampilan. Murid BELUM_ABSEN tampil terpilih H supaya
+// guru piket tinggal mengubah yang Sakit/Izin/Alpa, tetapi database
+// tetap BELUM_ABSEN sampai tombol Simpan ditekan dan ringkasannya
+// dikonfirmasi. Murid hasil scan (Hadir/Terlambat + jam_hadir)
+// tampil apa adanya, tidak ditimpa default H.
+
+export type StatusKehadiran =
+  | 'BELUM_ABSEN' | 'HADIR' | 'TERLAMBAT' | 'SAKIT' | 'IZIN' | 'ALPA';
+
+/** Status yang boleh dipilih di halaman kelas (H/S/I/A; T hanya untuk mempertahankan hasil scan Terlambat). */
+export const STATUS_HALAMAN_KELAS = ['HADIR', 'SAKIT', 'IZIN', 'ALPA', 'TERLAMBAT'] as const;
+
+/**
+ * Pilihan yang terpilih saat halaman kelas dibuka: BELUM_ABSEN
+ * tampil H (default tampilan saja), status tercatat tampil apa
+ * adanya — Terlambat tetap Terlambat.
+ */
+export function statusTampilManual(statusDb: string): StatusKehadiran {
+  if (statusDb === 'BELUM_ABSEN') return 'HADIR';
+  return (STATUS_HALAMAN_KELAS as readonly string[]).includes(statusDb)
+    ? (statusDb as StatusKehadiran)
+    : 'HADIR';
+}
+
+export interface HitunganManual {
+  hadir: number;
+  terlambat: number;
+  sakit: number;
+  izin: number;
+  alpa: number;
+  belum: number;
+  total: number;
+}
+
+/** Hitungan status untuk ringkasan/konfirmasi simpan halaman kelas. */
+export function hitungStatusManual(statuses: Iterable<string>): HitunganManual {
+  const h: HitunganManual = {
+    hadir: 0, terlambat: 0, sakit: 0, izin: 0, alpa: 0, belum: 0, total: 0,
+  };
+  for (const s of statuses) {
+    h.total++;
+    if (s === 'HADIR') h.hadir++;
+    else if (s === 'TERLAMBAT') h.terlambat++;
+    else if (s === 'SAKIT') h.sakit++;
+    else if (s === 'IZIN') h.izin++;
+    else if (s === 'ALPA') h.alpa++;
+    else h.belum++;
+  }
+  return h;
+}
+
 /** Tanggal 'YYYY-MM-DD' yang benar-benar ada di kalender. */
 export function tanggalValid(s: string | null | undefined): boolean {
   const m = String(s ?? '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
