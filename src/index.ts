@@ -15,7 +15,7 @@ import {
   failStaleRuns, SYNC_GROUPS,
 } from './sync';
 import {
-  imporPiket, TEMPLATE_PIKET_CSV, type LaporanImpor,
+  imporPiket, MAKS_PIKET_PER_HARI, TEMPLATE_PIKET_CSV, type LaporanImpor,
 } from './impor-piket';
 import { csvDariForm } from './impor-berkas';
 import { imporMurid, parseMuridCsv } from './impor-murid';
@@ -2522,9 +2522,20 @@ async function halamanJadwalPiket(
   <select name="guru_id">${guru.map((g: any) => `<option value="${g.id}">${esc(g.nama)} (${esc(g.username)})</option>`).join('')}</select></div>
   <button class="btn" style="margin-top:10px">Simpan jadwal piket</button></form></div>
   <div class="card"><h2>Jadwal piket (${piket.length})</h2>
+  <p class="muted">Guru ganti hari piket? Pilih hari baru pada barisnya lalu tekan <b>Simpan</b>.
+  <b>Hapus</b> hanya menghapus jadwal piketnya, bukan penggunanya — guru itu bisa ditambah lagi hari apa pun.</p>
   ${piket.length
-    ? `<div class="tabel-gulir"><table><tr><th>Hari</th><th>Guru piket</th><th>NIP</th></tr>
-      ${piket.map((p: any) => `<tr><td>${esc(namaHari(Number(p.hari)))}</td><td>${esc(p.guru_nama)}</td><td>${esc(p.guru_username)}</td></tr>`).join('')}
+    ? `<div class="tabel-gulir"><table><tr><th>Hari</th><th>Guru piket</th><th>NIP</th><th>Aksi</th></tr>
+      ${piket.map((p: any) => `<tr><td>${esc(namaHari(Number(p.hari)))}</td><td>${esc(p.guru_nama)}</td><td>${esc(p.guru_username)}</td>
+      <td><div class="aksi-baris">
+      <form method="post" action="/admin/jadwal-piket/${p.id}/ubah">
+      <select name="hari" aria-label="Hari piket baru untuk ${esc(p.guru_nama)}">${[1, 2, 3, 4, 5, 6].map((h) => `<option value="${h}" ${h === Number(p.hari) ? 'selected' : ''}>${namaHari(h)}</option>`).join('')}</select>
+      <button class="btn ghost">Simpan</button></form>
+      <form method="post" action="/admin/jadwal-piket/${p.id}/hapus"
+        data-pesan="Hapus jadwal piket ${esc(p.guru_nama)} hari ${esc(namaHari(Number(p.hari)))}? Penggunanya tidak dihapus dan bisa ditambah lagi hari apa pun."
+        onsubmit="return confirm(this.dataset.pesan)">
+      <button class="btn danger">Hapus</button></form>
+      </div></td></tr>`).join('')}
       </table></div>`
     : '<p class="muted">Belum ada jadwal piket. Impor CSV di atas atau tambah manual.</p>'}
   </div>`;
@@ -2934,6 +2945,10 @@ app.post('/admin/piket', async ({ user, body, set }) => {
   if (hariLain) {
     return kembaliPiket('galat', `Guru ${guru.nama} sudah piket hari ${namaHari(hariLain.hari)} — satu guru hanya satu hari piket per minggu.`);
   }
+  const jumlahHari = await q1<Row>('SELECT COUNT(*) AS n FROM jadwal_piket WHERE hari = ?', [hari]);
+  if (Number(jumlahHari?.n || 0) >= MAKS_PIKET_PER_HARI) {
+    return kembaliPiket('galat', `Hari ${namaHari(hari)} sudah berisi ${MAKS_PIKET_PER_HARI} guru piket (batas maksimal per hari).`);
+  }
   try {
     await q('INSERT INTO jadwal_piket (hari, guru_id) VALUES (?, ?)', [hari, guru.id]);
   } catch (e: any) {
@@ -2943,6 +2958,84 @@ app.post('/admin/piket', async ({ user, body, set }) => {
     throw e;
   }
   return kembaliPiket('pesan', `Guru ${guru.nama} terjadwal piket hari ${namaHari(hari)}.`);
+});
+
+// Ubah hari / hapus jadwal piket per baris (1.7.2): guru kadang ganti
+// hari piket. Khusus ADMIN. Update baris yang sama (guru tetap satu
+// baris, UNIQUE(guru_id) utuh), batas 20 guru/hari tujuan ditegakkan;
+// tukar hari dua guru bisa berurutan tanpa bentrok. Hapus hanya
+// jadwalnya, bukan penggunanya; data absensi/izin yang sudah tercatat
+// tidak disentuh.
+async function barisJadwalPiket(id: number) {
+  return q1<Row>(
+    `SELECT jp.id, jp.hari, jp.guru_id, u.nama AS guru_nama, u.username AS guru_username
+     FROM jadwal_piket jp JOIN users u ON u.id = jp.guru_id WHERE jp.id = ?`,
+    [id],
+  );
+}
+
+app.post('/admin/jadwal-piket/:id/ubah', async ({ user, params, body, set }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const kembali = (kunci: 'pesan' | 'galat', teks: string) => {
+    set.headers.location = `/admin/jadwal-piket?${kunci}=${encodeURIComponent(teks)}`;
+    set.status = 302;
+    return '';
+  };
+  const id = Number(params.id);
+  const hariBaru = Number((body as any).hari);
+  if (!Number.isInteger(id) || id <= 0) {
+    return kembali('galat', 'Jadwal piket tidak ditemukan.');
+  }
+  if (!Number.isInteger(hariBaru) || hariBaru < 1 || hariBaru > 6) {
+    return kembali('galat', 'Hari piket harus Senin–Sabtu.');
+  }
+  const baris = await barisJadwalPiket(id);
+  if (!baris) return kembali('galat', 'Jadwal piket tidak ditemukan (mungkin sudah dihapus).');
+  const hariLama = Number(baris.hari);
+  if (hariBaru === hariLama) {
+    return kembali('pesan', `Guru ${baris.guru_nama} tetap piket hari ${namaHari(hariLama)} — tidak ada perubahan.`);
+  }
+  const jumlahTujuan = await q1<Row>(
+    'SELECT COUNT(*) AS n FROM jadwal_piket WHERE hari = ? AND id <> ?',
+    [hariBaru, id],
+  );
+  if (Number(jumlahTujuan?.n || 0) >= MAKS_PIKET_PER_HARI) {
+    return kembali('galat', `Hari ${namaHari(hariBaru)} sudah berisi ${MAKS_PIKET_PER_HARI} guru piket (batas maksimal per hari) — jadwal ${baris.guru_nama} tidak diubah.`);
+  }
+  try {
+    await q('UPDATE jadwal_piket SET hari = ? WHERE id = ?', [hariBaru, id]);
+  } catch (e: any) {
+    if (e?.errno === 1062) {
+      return kembali('galat', 'Jadwal piket bentrok: guru atau hari itu sudah terdaftar.');
+    }
+    throw e;
+  }
+  await logAktivitas(u.id, 'ubah_jadwal_piket', 'jadwal_piket', id,
+    { guruId: Number(baris.guru_id), guruNama: baris.guru_nama, username: baris.guru_username, hari: hariLama, hariNama: namaHari(hariLama) },
+    { guruId: Number(baris.guru_id), guruNama: baris.guru_nama, username: baris.guru_username, hari: hariBaru, hariNama: namaHari(hariBaru) });
+  return kembali('pesan', `Jadwal piket ${baris.guru_nama} diubah dari ${namaHari(hariLama)} menjadi ${namaHari(hariBaru)}.`);
+});
+
+app.post('/admin/jadwal-piket/:id/hapus', async ({ user, params, set }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const kembali = (kunci: 'pesan' | 'galat', teks: string) => {
+    set.headers.location = `/admin/jadwal-piket?${kunci}=${encodeURIComponent(teks)}`;
+    set.status = 302;
+    return '';
+  };
+  const id = Number(params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return kembali('galat', 'Jadwal piket tidak ditemukan.');
+  }
+  const baris = await barisJadwalPiket(id);
+  if (!baris) return kembali('galat', 'Jadwal piket tidak ditemukan (mungkin sudah dihapus).');
+  await q('DELETE FROM jadwal_piket WHERE id = ?', [id]);
+  await logAktivitas(u.id, 'hapus_jadwal_piket', 'jadwal_piket', id,
+    { guruId: Number(baris.guru_id), guruNama: baris.guru_nama, username: baris.guru_username, hari: Number(baris.hari), hariNama: namaHari(Number(baris.hari)) },
+    null);
+  return kembali('pesan', `Jadwal piket ${baris.guru_nama} hari ${namaHari(Number(baris.hari))} dihapus. Penggunanya tetap ada dan bisa ditambah lagi hari apa pun.`);
 });
 
 app.post('/admin/pengaturan', async ({ user, body, set }) => {

@@ -28,5 +28,5 @@
     "verify:wa": "DB_NAME=muse_piket_wa_test bun run scripts/verify-wa.ts"
   },
   "type": "module",
-  "version": "1.7.1"
+  "version": "1.7.2"
 }

@@ -1,5 +1,6 @@
 // E2E impor CSV jadwal piket + sub-menu Admin 6 kartu (1.4.0),
-// unggah berkas CSV semua impor (1.7.1: piket, murid, API murid).
+// unggah berkas CSV semua impor (1.7.1: piket, murid, API murid),
+// ubah/hapus jadwal piket per baris (1.7.2).
 // Jadwal pelajaran sudah dicabut dari GezyPiket (wilayah GezyTeach).
 // Jalankan: DB_NAME=muse_piket_impor_test bun run scripts/verify-impor-piket.ts
 // TIDAK PERNAH database produksi: nama DB wajib mengandung "_test".
@@ -304,6 +305,76 @@ const apiJson = await app.handle(new Request('http://localhost/api/murid/import'
 }));
 check('API impor murid JSON lama tetap jalan',
   apiJson.status === 200 && !!(await satu("SELECT id FROM murid WHERE nis = '9000021'")));
+
+// ---------- 5c) Ubah/hapus jadwal piket per baris (1.7.2) ----------
+// Keadaan: Budi Kamis (4), Gunanto Jumat (5) dari unggah ganti total.
+const halamanAksi = await get('/admin/jadwal-piket');
+check('tabel jadwal piket punya aksi ubah hari + hapus per baris',
+  halamanAksi.text.includes('/ubah"') &&
+  halamanAksi.text.includes('/hapus"') &&
+  halamanAksi.text.includes('>Simpan</button>') &&
+  halamanAksi.text.includes('>Hapus</button>') &&
+  halamanAksi.text.includes('Hapus jadwal piket'));
+const idJadwal = async (guruId: number) =>
+  Number((await satu('SELECT id FROM jadwal_piket WHERE guru_id = ?', [guruId]))?.id);
+const hariGuru = async (guruId: number) =>
+  Number((await satu('SELECT hari FROM jadwal_piket WHERE guru_id = ?', [guruId]))?.hari);
+const idGunanto = await idJadwal(guru1);
+const idBudi = await idJadwal(guru2);
+const ubahGunanto = await post(`/admin/jadwal-piket/${idGunanto}/ubah`, { hari: '1' });
+check('ubah hari piket berhasil: Jumat -> Senin, tetap satu baris',
+  ubahGunanto.status === 302 &&
+  decodeURIComponent(ubahGunanto.headers.get('location') || '')
+    .includes('diubah dari Jumat menjadi Senin') &&
+  (await hariGuru(guru1)) === 1 &&
+  (await hitung('SELECT COUNT(*) n FROM jadwal_piket')) === 2);
+// Tukar hari dua guru berurutan: Budi Kamis -> Senin, Gunanto Senin -> Kamis.
+const tukar1 = await post(`/admin/jadwal-piket/${idBudi}/ubah`, { hari: '1' });
+const tukar2 = await post(`/admin/jadwal-piket/${idGunanto}/ubah`, { hari: '4' });
+check('tukar hari dua guru berurutan tanpa bentrok',
+  tukar1.status === 302 && tukar2.status === 302 &&
+  (await hariGuru(guru2)) === 1 && (await hariGuru(guru1)) === 4 &&
+  (await hitung('SELECT COUNT(*) n FROM jadwal_piket')) === 2);
+const ubahSama = await post(`/admin/jadwal-piket/${idBudi}/ubah`, { hari: '1' });
+check('ubah ke hari yang sama: pesan tidak ada perubahan',
+  decodeURIComponent(ubahSama.headers.get('location') || '')
+    .includes('tidak ada perubahan') && (await hariGuru(guru2)) === 1);
+// Batas 20/hari tujuan: isi Selasa 20 guru, pindah ke Selasa ditolak.
+for (const nip of guruTambahan.slice(0, 20)) {
+  await conn.query(
+    'INSERT INTO jadwal_piket (hari, guru_id) SELECT 2, id FROM users WHERE username = ?',
+    [nip],
+  );
+}
+const ubahPenuh = await post(`/admin/jadwal-piket/${idBudi}/ubah`, { hari: '2' });
+check('ubah ke hari penuh (20) ditolak beralasan, jadwal tidak berubah',
+  decodeURIComponent(ubahPenuh.headers.get('location') || '')
+    .includes('batas maksimal per hari') && (await hariGuru(guru2)) === 1);
+await conn.query('DELETE FROM jadwal_piket WHERE hari = 2');
+const ubahHariInvalid = await post(`/admin/jadwal-piket/${idBudi}/ubah`, { hari: '7' });
+check('ubah hari Minggu ditolak (Senin-Sabtu)',
+  decodeURIComponent(ubahHariInvalid.headers.get('location') || '')
+    .includes('Senin–Sabtu') && (await hariGuru(guru2)) === 1);
+// Hapus: jadwal hilang, pengguna tetap, bisa ditambah lagi hari lain.
+const hapusBudi = await post(`/admin/jadwal-piket/${idBudi}/hapus`, {});
+check('hapus jadwal piket berhasil, pengguna tetap ada',
+  hapusBudi.status === 302 &&
+  decodeURIComponent(hapusBudi.headers.get('location') || '').includes('dihapus') &&
+  (await hitung(`SELECT COUNT(*) n FROM jadwal_piket WHERE guru_id = ${guru2}`)) === 0 &&
+  (await hitung(`SELECT COUNT(*) n FROM users WHERE id = ${guru2}`)) === 1);
+const tambahLagi = await post('/admin/piket', { hari: '3', guru_id: String(guru2) });
+check('guru yang jadwalnya dihapus bisa ditambah lagi hari lain',
+  tambahLagi.status === 302 &&
+  (formPiket.headers.get('location') || '').startsWith('/admin/jadwal-piket') &&
+  decodeURIComponent(tambahLagi.headers.get('location') || '').includes('terjadwal piket hari Rabu') &&
+  (await hariGuru(guru2)) === 3);
+check('ubah + hapus jadwal piket 403 untuk guru non-admin',
+  (await post(`/admin/jadwal-piket/${idGunanto}/ubah`, { hari: '6' }, 'token-guru-uji')).status === 403 &&
+  (await post(`/admin/jadwal-piket/${idGunanto}/hapus`, {}, 'token-guru-uji')).status === 403 &&
+  (await hariGuru(guru1)) === 4);
+check('log ubah + hapus jadwal piket tercatat sebelum/sesudah',
+  (await hitung("SELECT COUNT(*) n FROM log_aktivitas WHERE aksi = 'ubah_jadwal_piket'")) >= 3 &&
+  (await hitung("SELECT COUNT(*) n FROM log_aktivitas WHERE aksi = 'hapus_jadwal_piket'")) === 1);
 
 // ---------- 6) Log aktivitas ----------
 check('log aktivitas impor piket tercatat',

@@ -302,6 +302,14 @@ Jadwal piket adalah data operasional lokal — tidak ada di GezyLogin
 pusat, jadi tidak ikut sinkronisasi. Diisi lewat impor CSV di
 sub-menu Jadwal Piket.
 
+Guru ganti hari piket: di tabel Jadwal Piket tiap baris ada pilihan
+hari + tombol **Simpan** untuk memindahkan hari guru itu (tetap satu
+baris, maksimal 20 guru per hari tujuan; tukar hari dua guru bisa
+berurutan), dan tombol **Hapus** berkonfirmasi untuk menghapus
+jadwalnya saja — penggunanya tidak dihapus dan bisa ditambah lagi
+hari apa pun. Ubah dan hapus khusus admin dan tercatat di log
+aktivitas.
+
 **Semua impor CSV di GezyPiket mendukung unggah berkas CSV**
 (aturan Pak Gun, 12 Des 2026) sebagai cara utama, dengan tempel
 teks di textarea sebagai pilihan kedua: impor jadwal piket

@@ -4,7 +4,7 @@ import { esc, type Row } from './db';
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.7.1';
+export const APP_VERSION = '1.7.2';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -71,6 +71,7 @@ th{color:var(--muted);font-size:13px}
 .status-pilih label:has(input:focus-visible) .tombol{outline:2px solid var(--accent2);outline-offset:2px}
 .status-pilih label:has(input:disabled){cursor:default;opacity:.75}
 .tabel-gulir{max-height:520px;overflow:auto}
+.aksi-baris{display:flex;gap:8px;flex-wrap:wrap;align-items:center;min-width:230px}.aksi-baris form{display:flex;gap:8px;align-items:center;margin:0}.aksi-baris select{width:auto;min-height:44px}.aksi-baris .btn{padding:11px 14px}
 .tabel-gulir th{position:sticky;top:0;background:var(--card)}
 .check{display:flex;gap:10px;align-items:flex-start;margin:12px 0;font-size:15px;color:var(--text)}
 .check input{width:auto;margin-top:3px;flex:none}
