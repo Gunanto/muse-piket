@@ -1,4 +1,4 @@
-# muse-piket
+# GezyPiket
 
 Aplikasi absensi murid SMPN 1 Punggur.
 
@@ -27,10 +27,10 @@ sinkronisasi data sekolah belum dibangun.
 
 ## SSO GezyLogin (1.1.0)
 
-Tombol **Masuk dengan GezyLogin** di halaman login dan kartu muse-piket di
+Tombol **Masuk dengan GezyLogin** di halaman login dan kartu GezyPiket di
 portal GezyLogin memulai alur OAuth2 authorization code + PKCE S256 +
 state sekali pakai (`GET /auth/sso/start` → GezyLogin `/oauth/authorize`
-→ `GET /auth/callback`). muse-piket klien publik, tanpa client secret.
+→ `GET /auth/callback`). GezyPiket klien publik, tanpa client secret.
 Token GezyLogin dibuang sesudah userinfo diambil; sesi yang dibuat sesi
 lokal biasa. Login lokal tetap jalan. Pengguna SSO tidak dipaksa ganti
 sandi lokal.
@@ -55,10 +55,10 @@ Pemetaan akun, tanpa pembuatan akun otomatis (tanpa JIT):
    (dropdown nama + username + peran, validasi peran cocok), atau
    menolaknya. Sesudah ditautkan, login SSO berikutnya langsung masuk.
 
-Urutan deploy SSO: muse-piket dulu (pull, `bun install`,
+Urutan deploy SSO: GezyPiket dulu (pull, `bun install`,
 `bun run migrate` untuk migrasi 004, isi `.env` bila menyimpang dari
 bawaan, restart), baru GezyLogin (pull, restart, `bun seed.ts` supaya
-klien muse-piket masuk database, lalu tandai SSO siap di Panel Admin →
+klien GezyPiket masuk database, lalu tandai SSO siap di Panel Admin →
 Klien Aplikasi).
 
 ## Menjalankan lokal

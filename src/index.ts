@@ -139,7 +139,7 @@ const app = new Elysia()
   });
 
 app.get('/public/manifest.json', () => ({
-  name: 'muse-piket', short_name: 'muse-piket', display: 'standalone',
+  name: 'GezyPiket', short_name: 'GezyPiket', display: 'standalone',
   start_url: '/', background_color: '#0b0f1a', theme_color: '#7c5cff',
 }));
 app.get('/public/app.js', async () => {
@@ -277,7 +277,7 @@ app.get('/auth/callback', async ({ query, cookie, set }) => {
     // Token GezyLogin berhenti di sini: tidak disimpan, tidak diteruskan.
   } catch (e) {
     console.error('SSO: GezyLogin tidak terjangkau', e);
-    return ssoErrorPage('GezyLogin tidak terjangkau', 'muse-piket tidak bisa menghubungi GezyLogin saat ini. Coba lagi sebentar lagi, atau masuk dengan username lokal.', 502);
+    return ssoErrorPage('GezyLogin tidak terjangkau', 'GezyPiket tidak bisa menghubungi GezyLogin saat ini. Coba lagi sebentar lagi, atau masuk dengan username lokal.', 502);
   }
   if (!identitas) {
     return ssoErrorPage('Masuk gagal', 'Identitas dari GezyLogin tidak lengkap. Hubungi admin.', 502);
@@ -308,7 +308,7 @@ app.get('/auth/callback', async ({ query, cookie, set }) => {
     });
     return ssoErrorPage(
       'Akun belum terhubung',
-      `Akun GezyLogin ${identitas.name} (${identitas.username}) belum terhubung ke pengguna muse-piket. Hubungi admin untuk menautkannya di Admin > Tautan SSO, lalu masuk lagi.`,
+      `Akun GezyLogin ${identitas.name} (${identitas.username}) belum terhubung ke pengguna GezyPiket. Hubungi admin untuk menautkannya di Admin > Tautan SSO, lalu masuk lagi.`,
       403,
     );
   }
@@ -316,10 +316,10 @@ app.get('/auth/callback', async ({ query, cookie, set }) => {
     await logAktivitas(null, 'sso_konflik', 'users', keputusan.user.id, null, {
       username: identitas.username, roles: identitas.roles, alasan: keputusan.alasan,
     });
-    return ssoErrorPage('Akun bentrok', `${keputusan.alasan} Hubungi admin untuk membetulkannya; Anda belum masuk ke muse-piket.`, 409);
+    return ssoErrorPage('Akun bentrok', `${keputusan.alasan} Hubungi admin untuk membetulkannya; Anda belum masuk ke GezyPiket.`, 409);
   }
   if (keputusan.jenis === 'nonaktif') {
-    return ssoErrorPage('Akun nonaktif', 'Pengguna muse-piket yang tertaut ke akun GezyLogin ini sedang nonaktif. Hubungi admin.', 403);
+    return ssoErrorPage('Akun nonaktif', 'Pengguna GezyPiket yang tertaut ke akun GezyLogin ini sedang nonaktif. Hubungi admin.', 403);
   }
 
   const u = keputusan.user;
@@ -934,7 +934,7 @@ app.get('/admin', async ({ user }) => {
   const piket = await q<Row>('SELECT jp.*, u.nama AS guru_nama FROM jadwal_piket jp JOIN users u ON u.id = jp.guru_id ORDER BY jp.hari ASC, u.nama ASC');
   const batas = await getSetting('batas_terlambat_menit', '10');
   const body = `<h1>Admin</h1>
-  <div class="card"><h2>Tautan SSO GezyLogin</h2><p class="muted">Login GezyLogin yang belum terhubung ke pengguna muse-piket menunggu ditautkan manual di sana.</p><a class="btn" href="/admin/tautan-sso">Buka Tautan SSO</a></div>
+  <div class="card"><h2>Tautan SSO GezyLogin</h2><p class="muted">Login GezyLogin yang belum terhubung ke pengguna GezyPiket menunggu ditautkan manual di sana.</p><a class="btn" href="/admin/tautan-sso">Buka Tautan SSO</a></div>
   <div class="card"><h2>Tambah kelas</h2><form method="post" action="/admin/kelas"><div class="row"><input name="nama" placeholder="Nama kelas, mis. VII-6" required><input name="tahun_ajaran" value="2026/2027"></div><button class="btn" style="margin-top:10px">Tambah kelas</button></form></div>
   <div class="card"><h2>Tambah jadwal</h2><form method="post" action="/admin/jadwal"><div class="row">
   <select name="kelas_id">${kelas.map((k: any) => `<option value="${k.id}">${esc(k.nama)}</option>`).join('')}</select>
@@ -1004,7 +1004,7 @@ app.get('/admin/tautan-sso', async ({ user, query }) => {
     ${cocok.length
       ? `<form method="post" action="/admin/tautan-sso/tautkan">
       <input type="hidden" name="pendingId" value="${row.id}">
-      <label>Tautkan ke pengguna muse-piket</label>
+      <label>Tautkan ke pengguna GezyPiket</label>
       <select name="userId" required>${opsi}</select>
       <div class="row" style="margin-top:10px"><button class="btn">Tautkan</button></div></form>`
       : '<p style="color:var(--warn)">Tidak ada pengguna lokal aktif yang belum tertaut dengan peran yang cocok. Buat/betulkan pengguna lokalnya dulu di menu Admin.</p>'}
@@ -1021,7 +1021,7 @@ app.get('/admin/tautan-sso', async ({ user, query }) => {
   const body = `<h1>Tautan SSO</h1>
   ${pesan ? `<div class="card"><p style="color:var(--ok)">${esc(pesan)}</p></div>` : ''}
   ${galat ? `<div class="card"><p style="color:var(--bad)">${esc(galat)}</p></div>` : ''}
-  <p class="muted">Login GezyLogin yang username-nya sama persis dan perannya cocok tertaut otomatis. Yang masuk antrean ini adalah yang belum dikenal — tautkan manual ke pengguna muse-piket yang sudah ada. Sesudah ditautkan, login SSO berikutnya langsung masuk.</p>
+  <p class="muted">Login GezyLogin yang username-nya sama persis dan perannya cocok tertaut otomatis. Yang masuk antrean ini adalah yang belum dikenal — tautkan manual ke pengguna GezyPiket yang sudah ada. Sesudah ditautkan, login SSO berikutnya langsung masuk.</p>
   ${kartuPending || '<div class="card"><p class="muted">Tidak ada antrean tautan SSO.</p></div>'}
   ${ditolak.length ? `<div class="card"><h2>Ditolak</h2><table><tr><th>Akun GezyLogin</th><th>Terakhir terlihat</th><th>Aksi</th></tr>${barisDitolak}</table></div>` : ''}
   <div class="card"><h2>Sudah tertaut (${tertaut.length})</h2>
@@ -1046,7 +1046,7 @@ app.post('/admin/tautan-sso/tautkan', async ({ user, body, set }) => {
   );
   if (!pending) return kembaliTautanSso(set, 'galat', 'Antrean tautan tidak ditemukan atau sudah diproses.');
   const target = await q1<User>('SELECT * FROM users WHERE id = ?', [userId]);
-  if (!target || !target.aktif) return kembaliTautanSso(set, 'galat', 'Pengguna muse-piket tidak ditemukan atau nonaktif.');
+  if (!target || !target.aktif) return kembaliTautanSso(set, 'galat', 'Pengguna GezyPiket tidak ditemukan atau nonaktif.');
   if (target.gezylogin_sub) {
     return kembaliTautanSso(set, 'galat', `${target.nama} (${target.username}) sudah tertaut ke akun GezyLogin lain.`);
   }
@@ -1055,7 +1055,7 @@ app.post('/admin/tautan-sso/tautkan', async ({ user, body, set }) => {
     return kembaliTautanSso(set, 'galat', `Akun GezyLogin ${pending.username} sudah tertaut ke ${sudah.nama} (${sudah.username}).`);
   }
   if (!peranCocok(target.peran, rolesPending(pending))) {
-    return kembaliTautanSso(set, 'galat', `Peran tidak cocok: GezyLogin ${rolesPending(pending).join(', ') || '—'} vs muse-piket ${target.peran}.`);
+    return kembaliTautanSso(set, 'galat', `Peran tidak cocok: GezyLogin ${rolesPending(pending).join(', ') || '—'} vs GezyPiket ${target.peran}.`);
   }
   const r: any = await q(
     'UPDATE users SET gezylogin_sub = ? WHERE id = ? AND gezylogin_sub IS NULL',
@@ -1217,6 +1217,6 @@ app.get('/anak', async ({ user }) => {
 });
 
 if (import.meta.main) {
-  app.listen(PORT, () => console.log(`muse-piket jalan di http://127.0.0.1:${PORT}`));
+  app.listen(PORT, () => console.log(`GezyPiket jalan di http://127.0.0.1:${PORT}`));
 }
 export { app };

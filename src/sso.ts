@@ -102,7 +102,7 @@ export function decideSsoLink(input: {
       return {
         jenis: 'konflik',
         user: usernameUser,
-        alasan: `Peran GezyLogin (${roles.join(', ') || 'tidak ada'}) tidak cocok dengan peran muse-piket (${usernameUser.peran}) untuk username yang sama.`,
+        alasan: `Peran GezyLogin (${roles.join(', ') || 'tidak ada'}) tidak cocok dengan peran GezyPiket (${usernameUser.peran}) untuk username yang sama.`,
       };
     }
     return { jenis: 'tautkan', user: usernameUser };

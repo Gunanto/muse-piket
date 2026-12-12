@@ -4,7 +4,7 @@ import { esc, type Row } from './db';
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.1.1';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -133,7 +133,7 @@ export function layout(title: string, user: Row | null, body: string, extra = ''
   const tautan = (item: MenuItem, cls: string, denganLabel: boolean) =>
     `<a class="${cls}${item.kunci === aktif ? ' on' : ''}" href="${item.href}" aria-label="${esc(item.label)}"${item.kunci === aktif ? ' aria-current="page"' : ''}>${ikon(item.kunci)}${denganLabel ? `<span>${esc(item.label)}</span>` : ''}</a>`;
   const sidebar = user
-    ? `<aside class="sidebar"><div class="side-logo">muse-piket</div>
+    ? `<aside class="sidebar"><div class="side-logo">GezyPiket</div>
     <nav class="side-nav">${menu.map((m) => tautan(m, 'side-link', true)).join('')}</nav>
     <div class="side-bottom">
       <div class="side-user"><span class="avatar">${esc((user.nama || '?').trim().charAt(0).toUpperCase())}</span>
@@ -147,15 +147,15 @@ export function layout(title: string, user: Row | null, body: string, extra = ''
     ? `<nav class="bottombar">${menu.map((m) => tautan(m, 'bottom-link', false)).join('')}<a class="bottom-link" href="/logout" aria-label="Keluar">${ikon('keluar')}</a></nav>`
     : `<button class="tema-mengambang noprint tema-ikon" onclick="toggleTema()" aria-label="Ganti tema">☀️</button>`;
   // Topbar: di atas kolom konten (kanan sidebar di laptop, selebar layar di HP).
-  // Kiri judul halaman (laptop) atau "muse-piket" (HP); kanan ikon tema + lonceng.
+  // Kiri judul halaman (laptop) atau "GezyPiket" (HP); kanan ikon tema + lonceng.
   const topbar = user
-    ? `<header class="topbar"><div class="top-kiri"><span class="top-judul">${esc(title || 'muse-piket')}</span><span class="top-logo">muse-piket</span></div>
+    ? `<header class="topbar"><div class="top-kiri"><span class="top-judul">${esc(title || 'GezyPiket')}</span><span class="top-logo">GezyPiket</span></div>
     <button class="top-btn tema-ikon" onclick="toggleTema()" aria-label="Ganti tema">☀️</button>
     <div class="top-notif"><button class="top-btn" id="notifBtn" onclick="toggleNotifikasi(event)" aria-label="Notifikasi" aria-expanded="false">${ikon('lonceng')}</button>
     <div class="notif-panel" id="notifPanel" hidden><p class="muted">Belum ada notifikasi</p></div></div></header>`
     : '';
   return `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} — muse-piket</title><link rel="manifest" href="/public/manifest.json"><style>${CSS}</style></head>
+<title>${esc(title)} — GezyPiket</title><link rel="manifest" href="/public/manifest.json"><style>${CSS}</style></head>
 <body>${sidebar}${bottombar}
 <div class="main">${topbar}<div class="wrap">${body}</div>
 <footer class="footer"><div>© 2026 GezyTech App · Dikembangkan oleh <b>PakGun</b></div><div>Versi ${APP_VERSION}</div></footer></div>
@@ -176,7 +176,7 @@ export function loginPage(pesan = ''): string {
   return layout(
     'Masuk',
     null,
-    `<div class="card" style="max-width:420px;margin:40px auto"><h1>Masuk muse-piket</h1>
+    `<div class="card" style="max-width:420px;margin:40px auto"><h1>Masuk GezyPiket</h1>
     <p class="muted">SMPN 1 Punggur — masuk dengan akun GezyLogin, atau username + kata sandi lokal untuk admin, guru, murid, dan orang tua.</p>
     ${pesan ? `<p style="color:var(--bad)">${esc(pesan)}</p>` : ''}
     <form method="post" action="/login">
