@@ -17,6 +17,8 @@ import {
 import {
   imporPiket, TEMPLATE_PIKET_CSV, type LaporanImpor,
 } from './impor-piket';
+import { csvDariForm } from './impor-berkas';
+import { imporMurid, parseMuridCsv } from './impor-murid';
 import {
   parseJam, isTerlambat, waktuScan, tanggalValid, wibDariDate,
   statusTampilManual, hitungStatusManual, STATUS_HALAMAN_KELAS,
@@ -1034,36 +1036,27 @@ app.get('/api/anak/:muridId/kehadiran', async ({ user, params, query }) => {
 app.post('/api/murid/import', async ({ user, body }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN') return errJson('Hanya admin', 403);
-  const csv = (body as { csv: string }).csv || '';
-  const lines = csv.split(/\r?\n/).filter((l) => l.trim());
-  const errors: string[] = [];
-  const parsed: { nis: string; nama: string; kelas: string; jk: string }[] = [];
-  lines.forEach((line, i) => {
-    const [nis, nama, kelas, jk] = line.split(',').map((s) => (s || '').trim());
-    if (nis.toLowerCase() === 'nis') return;
-    if (!nis || !nama || !kelas) {
-      errors.push(`Baris ${i + 1}: nis, nama, dan kelas wajib diisi`);
-      return;
-    }
-    parsed.push({ nis, nama, kelas, jk: jk === 'P' ? 'P' : 'L' });
-  });
-  if (errors.length) return json({ ok: false, errors }, 422);
-  let masuk = 0;
-  for (const p of parsed) {
-    let k: any = await q1('SELECT id FROM kelas WHERE nama = ?', [p.kelas]);
-    if (!k) {
-      const r: any = await q('INSERT INTO kelas (nama) VALUES (?)', [p.kelas]);
-      k = { id: Number(r.insertId) };
-    }
-    await q(
-      'INSERT INTO murid (nis, nama, kelas_id, jenis_kelamin) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE nama = VALUES(nama), kelas_id = VALUES(kelas_id)',
-      [p.nis, p.nama, k.id, p.jk],
-    );
-    masuk++;
+  // Menerima JSON { csv } (lama), form tempel, dan multipart unggah
+  // berkas CSV (field "berkas") — aturan unggah sama semua impor.
+  const ambil = await csvDariForm(body as any);
+  if ('galat' in ambil) return json({ ok: false, errors: [ambil.galat] }, 422);
+  // Perilaku API lama dipertahankan: baris tidak valid -> 422 dan
+  // tidak ada yang diimpor. Form admin mengimpor baris valid +
+  // melaporkan Baris Gagal (lihat POST /admin/import).
+  const parse = parseMuridCsv(ambil.csv);
+  if (parse.errors.length) {
+    return json({
+      ok: false,
+      errors: parse.errors.map((e) => `Baris ${e.baris}: ${e.alasan}`),
+    }, 422);
   }
-  await logAktivitas(u.id, 'import_murid', 'murid', null, null, { jumlah: masuk });
-  return json({ ok: true, masuk });
-}, { body: t.Object({ csv: t.String() }) });
+  const laporan = await imporMurid(ambil.csv, { userId: u.id });
+  return json({
+    ok: true,
+    masuk: laporan.dibuat + laporan.diperbarui + laporan.dilewati,
+    laporan,
+  });
+});
 
 // ---------- Admin ----------
 app.get('/api/log', async ({ user }) => {
@@ -2513,9 +2506,11 @@ async function halamanJadwalPiket(
   Satu guru hanya satu hari piket per minggu, maksimal 20 guru per hari. Yang sudah ada persis dilewati.</p>
   <p class="muted">Contoh:<br><code>hari,guru<br>Senin,196805121994121001<br>Senin,197203152005011002<br>Selasa,198001012006041003</code></p>
   <p><a class="btn ghost" href="/admin/jadwal-piket/template.csv">Unduh template CSV</a></p>
-  <form method="post" action="/admin/impor-piket"
+  <form method="post" action="/admin/impor-piket" enctype="multipart/form-data"
     onsubmit="if(this.ganti_total.checked) return confirm('Hapus semua jadwal piket lama dulu, lalu ganti dengan isi CSV ini?')">
-  <label>Tempel CSV piket di sini</label>
+  <label>Unggah berkas CSV piket</label>
+  <input type="file" name="berkas" accept=".csv,.txt,text/csv,text/plain">
+  <label>atau tempel CSV piket di sini</label>
   <textarea name="csv" rows="8" placeholder="hari,guru&#10;Senin,196805121994121001"></textarea>
   <label class="check"><input type="checkbox" name="ganti_total" value="1">
   <span><b>Hapus jadwal piket lama dulu</b> (ganti total, mis. pergantian semester).</span></label>
@@ -2559,35 +2554,56 @@ app.get('/admin/jadwal-piket/template.csv', async ({ user }) => {
 app.post('/admin/impor-piket', async ({ user, body }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
-  const laporan = await imporPiket(String((body as any).csv || ''), {
+  const ambil = await csvDariForm(body as any);
+  if ('galat' in ambil) return halamanJadwalPiket(u, { galat: ambil.galat });
+  const laporan = await imporPiket(ambil.csv, {
     gantiTotal: String((body as any).ganti_total || '') === '1',
     userId: u.id,
   });
+  if (ambil.catatan) laporan.catatan.unshift(ambil.catatan);
   return halamanJadwalPiket(u, { laporan });
 });
 
 // ---------- Admin: Pengguna ----------
 
-app.get('/admin/pengguna', async ({ user, query }) => {
-  const u = needLogin(user);
-  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+async function halamanPengguna(
+  u: User,
+  opts: { pesan?: string; galat?: string; laporan?: LaporanImpor } = {},
+): Promise<Response> {
   const users = await q<Row>('SELECT id, username, nama, peran, aktif, phone FROM users ORDER BY peran, nama');
   const perPeran = ['ADMIN', 'GURU', 'MURID', 'ORTU']
     .map((p) => `${p} ${users.filter((x: any) => x.peran === p).length}`)
     .join(' · ');
-  const isi = `${kartuPesan(String((query as any).pesan || ''), String((query as any).galat || ''))}
+  const isi = `${kartuPesan(opts.pesan ?? '', opts.galat ?? '')}
+  ${opts.laporan ? laporanImporHtml('Laporan Impor Murid', opts.laporan) : ''}
   <div class="card"><h2>Tambah pengguna</h2><form method="post" action="/admin/pengguna"><div class="row">
   <input name="username" placeholder="Username" required><input name="nama" placeholder="Nama" required>
   <select name="peran"><option>ADMIN</option><option>GURU</option><option>MURID</option><option>ORTU</option></select>
   <input name="password" placeholder="Kata sandi awal" required></div><button class="btn" style="margin-top:10px">Tambah pengguna</button></form>
   <p class="muted">Akun guru/murid/ortu sebaiknya datang dari Sinkronisasi GezyLogin. Akun murid/ortu juga bisa diterbitkan massal dari impor murid (username murid = NIS).</p></div>
-  <div class="card"><h2>Impor murid (CSV)</h2><form method="post" action="/admin/import"><label>Format per baris: nis,nama,kelas[,L/P]</label>
-  <textarea name="csv" rows="6" placeholder="133843832,ALIF NUR HIDAYAT,VII-6,L"></textarea>
-  <button class="btn" style="margin-top:10px">Impor</button></form></div>
+  <div class="card"><h2>Impor murid (CSV)</h2>
+  <p class="muted">Format per baris: <b>nis,nama,kelas[,L/P]</b>. Baris header boleh ada.
+  Pemisah koma, titik koma, atau tab. Murid dikenali dari NIS; kelas yang belum ada dibuat.
+  Laporan impor menampilkan dibuat/diperbarui/dilewati/gagal beserta Baris Gagal-nya.</p>
+  <form method="post" action="/admin/import" enctype="multipart/form-data">
+  <label>Unggah berkas CSV murid</label>
+  <input type="file" name="berkas" accept=".csv,.txt,text/csv,text/plain">
+  <label>atau tempel CSV murid di sini</label>
+  <textarea name="csv" rows="6" placeholder="nis,nama,kelas,L/P&#10;133843832,ALIF NUR HIDAYAT,VII-6,L"></textarea>
+  <button class="btn" style="margin-top:10px">Impor Murid</button></form></div>
   <div class="card"><h2>Pengguna (${users.length})</h2><p class="muted">${esc(perPeran)}</p>
   <p class="muted">Nomor HP tampil tersamar dan berasal dari GezyLogin pusat lewat Sinkronisasi (untuk WA Perlu Dihubungi); betulkan nomornya di pusat, bukan di sini.</p>
   <div class="tabel-gulir"><table>${users.map((x: any) => `<tr><td>${esc(x.nama)}<br><span class="muted">${esc(x.username)} · ${esc(x.peran)} · ${x.phone ? 'HP ' + esc(samarkanNomor(x.phone)) : 'HP belum ada di pusat'}</span></td><td>${x.aktif ? 'Aktif' : 'Nonaktif'}</td></tr>`).join('')}</table></div></div>`;
   return adminHalaman('Pengguna', u, 'pengguna', isi);
+}
+
+app.get('/admin/pengguna', async ({ user, query }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  return halamanPengguna(u, {
+    pesan: String((query as any).pesan || ''),
+    galat: String((query as any).galat || ''),
+  });
 });
 
 // ---------- Admin: Kelas ----------
@@ -2956,24 +2972,14 @@ app.post('/admin/pengaturan', async ({ user, body, set }) => {
   return '';
 });
 
-app.post('/admin/import', async ({ user, body, set }) => {
+app.post('/admin/import', async ({ user, body }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
-  const csv = (body as any).csv || '';
-  const lines = csv.split(/\r?\n/).filter((l: string) => l.trim());
-  for (const line of lines) {
-    const [nis, nama, kelasNama, jk] = line.split(',').map((s: string) => (s || '').trim());
-    if (!nis || !nama || !kelasNama || nis.toLowerCase() === 'nis') continue;
-    let k: any = await q1('SELECT id FROM kelas WHERE nama = ?', [kelasNama]);
-    if (!k) {
-      const r: any = await q('INSERT INTO kelas (nama) VALUES (?)', [kelasNama]);
-      k = { id: Number(r.insertId) };
-    }
-    await q('INSERT INTO murid (nis, nama, kelas_id, jenis_kelamin) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE nama = VALUES(nama), kelas_id = VALUES(kelas_id)', [nis, nama, k.id, jk === 'P' ? 'P' : 'L']);
-  }
-  set.headers.location = `/admin/pengguna?pesan=${encodeURIComponent('Impor murid selesai.')}`;
-  set.status = 302;
-  return '';
+  const ambil = await csvDariForm(body as any);
+  if ('galat' in ambil) return halamanPengguna(u, { galat: ambil.galat });
+  const laporan = await imporMurid(ambil.csv, { userId: u.id });
+  if (ambil.catatan) laporan.catatan.unshift(ambil.catatan);
+  return halamanPengguna(u, { laporan });
 });
 
 app.get('/saya', async ({ user }) => {

@@ -1,4 +1,5 @@
-// E2E impor CSV jadwal piket + sub-menu Admin 6 kartu (1.4.0).
+// E2E impor CSV jadwal piket + sub-menu Admin 6 kartu (1.4.0),
+// unggah berkas CSV semua impor (1.7.1: piket, murid, API murid).
 // Jadwal pelajaran sudah dicabut dari GezyPiket (wilayah GezyTeach).
 // Jalankan: DB_NAME=muse_piket_impor_test bun run scripts/verify-impor-piket.ts
 // TIDAK PERNAH database produksi: nama DB wajib mengandung "_test".
@@ -97,6 +98,18 @@ async function post(path: string, data: Record<string, string>, token = 'token-a
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body: new URLSearchParams(data).toString(),
+  }));
+  return { status: r.status, text: await r.text(), headers: r.headers };
+}
+
+async function postBerkas(path: string, berkas: File | null, extra: Record<string, string> = {}, token = 'token-admin-uji') {
+  const fd = new FormData();
+  if (berkas) fd.append('berkas', berkas);
+  for (const [k, v] of Object.entries(extra)) fd.append(k, v);
+  const r = await app.handle(new Request(`http://localhost${path}`, {
+    method: 'POST',
+    headers: { Cookie: `sesi=${token}` },
+    body: fd,
   }));
   return { status: r.status, text: await r.text(), headers: r.headers };
 }
@@ -212,11 +225,85 @@ check('halaman Pengaturan menampilkan jam masuk sekolah',
   halamanPengaturan.text.includes('Jam masuk sekolah') &&
   halamanPengaturan.text.includes('value="06:45"'));
 const formImporMurid = await post('/admin/import', { csv: '9000002,Murid Impor,VII-9,L' });
-check('impor murid lama -> kembali ke Pengguna',
-  formImporMurid.status === 302 &&
-  (formImporMurid.headers.get('location') || '').startsWith('/admin/pengguna') &&
+check('impor murid tempel -> laporan tampil + murid tersimpan',
+  formImporMurid.status === 200 &&
+  formImporMurid.text.includes('Laporan Impor Murid') &&
   !!(await satu("SELECT id FROM murid WHERE nis = '9000002'")));
 void kelas71;
+
+// ---------- 5b) Unggah berkas CSV (1.7.1, semua impor) ----------
+const halamanPiket = await get('/admin/jadwal-piket');
+const halamanPengguna = await get('/admin/pengguna');
+check('form impor piket + murid punya unggah berkas sebagai cara utama',
+  halamanPiket.text.includes('enctype="multipart/form-data"') &&
+  halamanPiket.text.includes('Unggah berkas CSV piket') &&
+  halamanPiket.text.includes('type="file" name="berkas"') &&
+  halamanPiket.text.includes('atau tempel CSV piket di sini') &&
+  halamanPengguna.text.includes('Unggah berkas CSV murid') &&
+  halamanPengguna.text.includes('type="file" name="berkas"') &&
+  halamanPengguna.text.includes('atau tempel CSV murid di sini'));
+
+// Unggah berkas piket (dengan BOM Excel) + ganti total lewat unggahan.
+const unggahPiket = await postBerkas('/admin/impor-piket',
+  new File(['\uFEFFhari,guru\nKamis,197203152005011002\nJumat,196805121994121001\n'], 'jadwal-piket.csv', { type: 'text/csv' }),
+  { ganti_total: '1', csv: '' });
+check('unggah berkas piket + ganti total: laporan sumber berkas, isi diganti',
+  unggahPiket.status === 200 &&
+  unggahPiket.text.includes('Diimpor dari berkas &quot;jadwal-piket.csv&quot;') &&
+  unggahPiket.text.includes('Mode ganti total') &&
+  (await hitung('SELECT COUNT(*) n FROM jadwal_piket')) === 2 &&
+  (await hitung('SELECT COUNT(*) n FROM jadwal_piket WHERE hari IN (4,5)')) === 2);
+check('unggah berkas piket 403 untuk guru',
+  (await postBerkas('/admin/impor-piket',
+    new File(['Senin,196805121994121001'], 'piket.csv'), {}, 'token-guru-uji')).status === 403);
+
+// Berkas kosong / biner / terlalu besar ditolak jelas, data tidak berubah.
+const unggahKosong = await postBerkas('/admin/impor-piket', new File([], 'kosong.csv'), { csv: '' });
+check('unggah berkas kosong ditolak jelas',
+  unggahKosong.status === 200 && unggahKosong.text.includes('kosong') &&
+  (await hitung('SELECT COUNT(*) n FROM jadwal_piket')) === 2);
+const unggahBiner = await postBerkas('/admin/impor-piket',
+  new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0, 0, 1, 2])], 'data.xlsx'), { csv: '' });
+check('unggah berkas biner ditolak jelas',
+  unggahBiner.status === 200 && unggahBiner.text.includes('bukan berkas teks CSV'));
+const unggahBesar = await postBerkas('/admin/impor-piket',
+  new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'besar.csv'), { csv: '' });
+check('unggah berkas terlalu besar ditolak jelas',
+  unggahBesar.status === 200 && unggahBesar.text.includes('terlalu besar'));
+
+// Unggah berkas murid: dibuat + baris gagal beralasan, impor ulang dilewati.
+const csvMurid = 'nis,nama,kelas,L/P\n9000010,Murid Unggah,VII-9,P\n9000011,,VII-9,L\n9000012,Murid Kedua,VII-9,L\n';
+const unggahMurid = await postBerkas('/admin/import',
+  new File([csvMurid], 'murid.csv', { type: 'text/csv' }), { csv: '' });
+check('unggah berkas murid: laporan + Baris Gagal beralasan',
+  unggahMurid.status === 200 &&
+  unggahMurid.text.includes('Laporan Impor Murid') &&
+  unggahMurid.text.includes('Baris Gagal (1)') &&
+  unggahMurid.text.includes('tidak lengkap') &&
+  !!(await satu("SELECT id FROM murid WHERE nis = '9000010'")) &&
+  !!(await satu("SELECT id FROM murid WHERE nis = '9000012'")));
+const unggahMuridUlang = await postBerkas('/admin/import',
+  new File([csvMurid], 'murid.csv', { type: 'text/csv' }), { csv: '' });
+check('unggah murid ulang idempoten: tidak menggandakan',
+  unggahMuridUlang.status === 200 &&
+  (await hitung("SELECT COUNT(*) n FROM murid WHERE nis IN ('9000010','9000012')")) === 2);
+check('unggah berkas murid 403 untuk guru',
+  (await postBerkas('/admin/import',
+    new File(['9000013,X,VII-9,L'], 'murid.csv'), {}, 'token-guru-uji')).status === 403);
+
+// API murid: multipart unggah berkas + JSON lama tetap jalan.
+const apiUnggah = await postBerkas('/api/murid/import',
+  new File(['9000020,Murid API,VII-9,L'], 'api-murid.csv', { type: 'text/csv' }));
+check('API impor murid unggah berkas multipart berhasil',
+  apiUnggah.status === 200 && apiUnggah.text.includes('"ok":true') &&
+  !!(await satu("SELECT id FROM murid WHERE nis = '9000020'")));
+const apiJson = await app.handle(new Request('http://localhost/api/murid/import', {
+  method: 'POST',
+  headers: { Cookie: 'sesi=token-admin-uji', 'Content-Type': 'application/json' },
+  body: JSON.stringify({ csv: '9000021,Murid JSON,VII-9,P' }),
+}));
+check('API impor murid JSON lama tetap jalan',
+  apiJson.status === 200 && !!(await satu("SELECT id FROM murid WHERE nis = '9000021'")));
 
 // ---------- 6) Log aktivitas ----------
 check('log aktivitas impor piket tercatat',

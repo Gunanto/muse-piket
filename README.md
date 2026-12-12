@@ -299,11 +299,23 @@ Tugas admin dipecah jadi sub-menu. `/admin` adalah landing berisi
    batas terlambat, jam batas Belum Absen untuk Perlu Dihubungi.
 
 Jadwal piket adalah data operasional lokal — tidak ada di GezyLogin
-pusat, jadi tidak ikut sinkronisasi. Diisi lewat impor CSV (tempel
-di textarea sub-menu Jadwal Piket, atau unduh template CSV-nya).
-Laporan impor menampilkan hitungan dibuat/diperbarui/dilewati/gagal
-+ tabel **Baris Gagal** beserta alasannya; baris yang gagal tidak
-menggagalkan baris lain.
+pusat, jadi tidak ikut sinkronisasi. Diisi lewat impor CSV di
+sub-menu Jadwal Piket.
+
+**Semua impor CSV di GezyPiket mendukung unggah berkas CSV**
+(aturan Pak Gun, 12 Des 2026) sebagai cara utama, dengan tempel
+teks di textarea sebagai pilihan kedua: impor jadwal piket
+(Admin → Jadwal Piket), impor murid (Admin → Pengguna, format
+`nis,nama,kelas[,L/P]`), dan API `POST /api/murid/import`
+(multipart field `berkas`, atau JSON `{ csv }` lama). Berkas
+kosong/bukan teks/lebih dari 2 MB ditolak dengan pesan jelas;
+BOM UTF-8 dari Excel ditangani. Impor dari baris perintah juga
+berkas: `bun run scripts/import-murid.ts berkas.csv` dan
+`bun run seed:pengguna [berkas.csv]`.
+
+Laporan impor (piket maupun murid) menampilkan hitungan
+dibuat/diperbarui/dilewati/gagal + tabel **Baris Gagal** beserta
+alasannya; baris yang gagal tidak menggagalkan baris lain.
 
 Format jadwal piket, satu baris per guru piket:
 

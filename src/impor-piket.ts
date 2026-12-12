@@ -3,7 +3,8 @@
 // Jadwal piket adalah data operasional lokal GezyPiket — tidak ada di
 // GezyLogin pusat, jadi tidak ikut sinkronisasi data master. Admin
 // mengisinya lewat Admin -> Jadwal Piket: tambah manual satu-satu,
-// atau impor CSV massal di modul ini.
+// atau impor CSV massal di modul ini (unggah berkas CSV sebagai
+// cara utama, tempel teks sebagai pilihan kedua — src/impor-berkas.ts).
 //
 // Jadwal PELAJARAN tidak ada di GezyPiket (sejak 1.4.0): itu wilayah
 // GezyTeach. GezyPiket hanya kehadiran harian per kelas.
@@ -42,7 +43,7 @@ export interface LaporanImpor {
   catatan: string[];
 }
 
-function laporanKosong(): LaporanImpor {
+export function laporanKosong(): LaporanImpor {
   return {
     dibuat: 0, diperbarui: 0, dilewati: 0, gagal: 0,
     dihapus: 0, dipertahankan: 0, errors: [], catatan: [],
@@ -105,13 +106,13 @@ function kunciHeader(s: string): string {
   return s.toLowerCase().replace(/[^a-z]/g, '');
 }
 
-interface BarisMentah {
+export interface BarisMentah {
   baris: number;
   isi: string;
   kolom: string[];
 }
 
-function barisData(csv: string): BarisMentah[] {
+export function barisData(csv: string): BarisMentah[] {
   const teks = String(csv ?? '').replace(/^\uFEFF/, '');
   const hasil: BarisMentah[] = [];
   teks.split(/\r\n|\r|\n/).forEach((isi, i) => {
@@ -178,7 +179,7 @@ export function parsePiketCsv(csv: string): HasilParse<BarisPiket> {
   const hasil: HasilParse<BarisPiket> = { rows: [], errors: [], catatan: [], dilewati: 0 };
   const semua = barisData(csv);
   if (!semua.length) {
-    hasil.errors.push({ baris: 0, isi: '', alasan: 'CSV kosong. Tempel baris piket atau unduh template-nya dulu.' });
+    hasil.errors.push({ baris: 0, isi: '', alasan: 'CSV kosong. Unggah berkas CSV piket, tempel barisnya, atau unduh template-nya dulu.' });
     return hasil;
   }
   const { peta, sisa, galat } = petaHeader(semua, ALIAS_PIKET);
