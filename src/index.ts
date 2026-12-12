@@ -6,6 +6,10 @@ import {
 } from './auth';
 import { newQrToken, tokenHash, qrDataUrl } from './qr';
 import { layout, loginPage, dashboardPage } from './views';
+import {
+  ssoConfig, authorizeUrl, newSsoState, newCodeVerifier, pkceChallenge,
+  stateCocok, parseUserinfo, decideSsoLink, peranCocok,
+} from './sso';
 
 const PORT = Number(process.env.PORT || 3106);
 const loginAttempts = new Map<string, { n: number; until: number }>();
@@ -180,6 +184,161 @@ app.get('/logout', async ({ cookie, set }) => {
   if (token) await destroySession(token);
   (cookie as any).sesi.remove();
   set.headers.location = '/login';
+  set.status = 302;
+  return '';
+});
+
+
+// ---------- SSO GezyLogin (1.1.0) ----------
+// OAuth2 authorization code + PKCE S256 + state sekali pakai,
+// server-side. Klien publik: tanpa client_secret. Token GezyLogin
+// dibuang sesudah userinfo; sesi yang dibuat adalah sesi lokal biasa.
+// Pengguna SSO tidak diarahkan ke /ganti-sandi: sandi lokalnya tidak
+// dipakai untuk masuk lewat GezyLogin.
+
+function ssoErrorPage(judul: string, pesan: string, status = 403) {
+  const cfg = ssoConfig();
+  const body = `<div class="card" style="max-width:480px;margin:40px auto"><h1>${esc(judul)}</h1>
+  <p>${esc(pesan)}</p>
+  <p style="margin-top:16px"><a class="btn" href="${esc(cfg.baseUrl)}/portal">Kembali ke Portal GezyLogin</a>
+  <a class="btn ghost" href="/login">Masuk dengan username lokal</a></p></div>`;
+  return new Response(layout(judul, null, body), {
+    status,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  });
+}
+
+app.get('/auth/sso/start', ({ user, cookie, set }) => {
+  if (user) {
+    set.headers.location = '/';
+    set.status = 302;
+    return '';
+  }
+  // Query dari portal (mis. audience) diterima dan diabaikan: peran
+  // ditentukan userinfo GezyLogin, bukan parameter dari peramban.
+  const state = newSsoState();
+  const verifier = newCodeVerifier();
+  const opsi = { httpOnly: true, path: '/auth', maxAge: 600, sameSite: 'lax' as const };
+  (cookie as any).mp_sso_state.set({ value: state, ...opsi });
+  (cookie as any).mp_sso_verifier.set({ value: verifier, ...opsi });
+  set.headers.location = authorizeUrl(ssoConfig(), state, pkceChallenge(verifier));
+  set.status = 302;
+  return '';
+});
+
+app.get('/auth/callback', async ({ query, cookie, set }) => {
+  const cfg = ssoConfig();
+  const stateCookie = (cookie as any)?.mp_sso_state?.value as string | undefined;
+  const verifier = (cookie as any)?.mp_sso_verifier?.value as string | undefined;
+  // State + verifier sekali pakai: hapus apa pun hasil callback ini.
+  (cookie as any).mp_sso_state.remove();
+  (cookie as any).mp_sso_verifier.remove();
+
+  const code = String((query as any).code || '');
+  const state = String((query as any).state || '');
+  if ((query as any).error) {
+    return ssoErrorPage('Masuk dibatalkan', 'GezyLogin mengembalikan galat atau persetujuan dibatalkan. Silakan coba lagi dari portal atau tombol Masuk dengan GezyLogin.', 400);
+  }
+  if (!code || !verifier || !stateCocok(stateCookie, state)) {
+    return ssoErrorPage('Tautan masuk tidak valid', 'State SSO tidak cocok atau sudah kedaluwarsa. Mulai lagi dari tombol Masuk dengan GezyLogin.', 400);
+  }
+
+  let identitas = null as ReturnType<typeof parseUserinfo>;
+  try {
+    const tokenRes = await fetch(`${cfg.baseUrl}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        client_id: cfg.clientId,
+        redirect_uri: cfg.redirectUri,
+        code_verifier: verifier,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!tokenRes.ok) {
+      console.error('SSO: tukar code gagal, status', tokenRes.status);
+      return ssoErrorPage('Masuk gagal', 'Kode otorisasi ditolak GezyLogin. Silakan coba lagi; bila berulang, hubungi admin.', 502);
+    }
+    const token = (await tokenRes.json()) as { access_token?: string };
+    if (!token.access_token) {
+      return ssoErrorPage('Masuk gagal', 'GezyLogin tidak mengembalikan token akses. Silakan coba lagi; bila berulang, hubungi admin.', 502);
+    }
+    const infoRes = await fetch(`${cfg.baseUrl}/oauth/userinfo`, {
+      headers: { Authorization: `Bearer ${token.access_token}` },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!infoRes.ok) {
+      console.error('SSO: userinfo gagal, status', infoRes.status);
+      return ssoErrorPage('Masuk gagal', 'Identitas tidak bisa diambil dari GezyLogin. Silakan coba lagi; bila berulang, hubungi admin.', 502);
+    }
+    identitas = parseUserinfo(await infoRes.json());
+    // Token GezyLogin berhenti di sini: tidak disimpan, tidak diteruskan.
+  } catch (e) {
+    console.error('SSO: GezyLogin tidak terjangkau', e);
+    return ssoErrorPage('GezyLogin tidak terjangkau', 'muse-piket tidak bisa menghubungi GezyLogin saat ini. Coba lagi sebentar lagi, atau masuk dengan username lokal.', 502);
+  }
+  if (!identitas) {
+    return ssoErrorPage('Masuk gagal', 'Identitas dari GezyLogin tidak lengkap. Hubungi admin.', 502);
+  }
+
+  const linkedUser = await q1<User>('SELECT * FROM users WHERE gezylogin_sub = ?', [identitas.sub]);
+  const usernameUser = linkedUser
+    ? null
+    : await q1<User>('SELECT * FROM users WHERE username = ?', [identitas.username]);
+  const keputusan = decideSsoLink({
+    sub: identitas.sub,
+    roles: identitas.roles,
+    linkedUser,
+    usernameUser,
+  });
+
+  if (keputusan.jenis === 'pending') {
+    // Catat/segarkan antrean; status DITOLAK tidak dihidupkan lagi.
+    await q(
+      `INSERT INTO sso_tautan_pending (gezylogin_sub, username, nama, roles)
+       VALUES (?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE username = VALUES(username), nama = VALUES(nama),
+         roles = VALUES(roles), terakhir_terlihat = NOW()`,
+      [identitas.sub, identitas.username, identitas.name, JSON.stringify(identitas.roles)],
+    );
+    await logAktivitas(null, 'sso_pending', 'sso_tautan_pending', null, null, {
+      username: identitas.username, roles: identitas.roles,
+    });
+    return ssoErrorPage(
+      'Akun belum terhubung',
+      `Akun GezyLogin ${identitas.name} (${identitas.username}) belum terhubung ke pengguna muse-piket. Hubungi admin untuk menautkannya di Admin > Tautan SSO, lalu masuk lagi.`,
+      403,
+    );
+  }
+  if (keputusan.jenis === 'konflik') {
+    await logAktivitas(null, 'sso_konflik', 'users', keputusan.user.id, null, {
+      username: identitas.username, roles: identitas.roles, alasan: keputusan.alasan,
+    });
+    return ssoErrorPage('Akun bentrok', `${keputusan.alasan} Hubungi admin untuk membetulkannya; Anda belum masuk ke muse-piket.`, 409);
+  }
+  if (keputusan.jenis === 'nonaktif') {
+    return ssoErrorPage('Akun nonaktif', 'Pengguna muse-piket yang tertaut ke akun GezyLogin ini sedang nonaktif. Hubungi admin.', 403);
+  }
+
+  const u = keputusan.user;
+  if (keputusan.jenis === 'tautkan') {
+    const r: any = await q(
+      'UPDATE users SET gezylogin_sub = ? WHERE id = ? AND gezylogin_sub IS NULL',
+      [identitas.sub, u.id],
+    );
+    if (!r || Number(r.affectedRows) !== 1) {
+      return ssoErrorPage('Akun bentrok', 'Pengguna lokal ini baru saja tertaut ke akun GezyLogin lain. Hubungi admin.', 409);
+    }
+    await logAktivitas(u.id, 'taut_sso', 'users', u.id, null, { username: identitas.username });
+  }
+  await q('DELETE FROM sso_tautan_pending WHERE gezylogin_sub = ?', [identitas.sub]);
+  const token = await createSession(u.id);
+  await q('UPDATE users SET terakhir_login = NOW() WHERE id = ?', [u.id]);
+  await logAktivitas(u.id, 'login_sso', 'users', u.id, null, { username: identitas.username });
+  (cookie as any).sesi.set({ value: token, httpOnly: true, path: '/', maxAge: 7 * 24 * 3600, sameSite: 'lax' });
+  set.headers.location = '/';
   set.status = 302;
   return '';
 });
@@ -775,6 +934,7 @@ app.get('/admin', async ({ user }) => {
   const piket = await q<Row>('SELECT jp.*, u.nama AS guru_nama FROM jadwal_piket jp JOIN users u ON u.id = jp.guru_id ORDER BY jp.hari ASC, u.nama ASC');
   const batas = await getSetting('batas_terlambat_menit', '10');
   const body = `<h1>Admin</h1>
+  <div class="card"><h2>Tautan SSO GezyLogin</h2><p class="muted">Login GezyLogin yang belum terhubung ke pengguna muse-piket menunggu ditautkan manual di sana.</p><a class="btn" href="/admin/tautan-sso">Buka Tautan SSO</a></div>
   <div class="card"><h2>Tambah kelas</h2><form method="post" action="/admin/kelas"><div class="row"><input name="nama" placeholder="Nama kelas, mis. VII-6" required><input name="tahun_ajaran" value="2026/2027"></div><button class="btn" style="margin-top:10px">Tambah kelas</button></form></div>
   <div class="card"><h2>Tambah jadwal</h2><form method="post" action="/admin/jadwal"><div class="row">
   <select name="kelas_id">${kelas.map((k: any) => `<option value="${k.id}">${esc(k.nama)}</option>`).join('')}</select>
@@ -799,6 +959,134 @@ app.get('/admin', async ({ user }) => {
   <button class="btn" style="margin-top:10px">Impor</button></form></div>
   <div class="card"><h2>Pengguna</h2><table>${users.map((x: any) => `<tr><td>${esc(x.nama)}<br><span class="muted">${esc(x.username)} · ${esc(x.peran)}</span></td><td>${x.aktif ? 'Aktif' : 'Nonaktif'}</td></tr>`).join('')}</table></div>`;
   return new Response(layout('Admin', u, body), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+});
+
+// ---------- Admin: Tautan SSO ----------
+// Antrean login GezyLogin yang belum dikenal. Admin menautkan ke
+// pengguna lokal yang SUDAH ADA lewat dropdown nama+username+peran
+// (bukan input ID mentah); tidak ada pembuatan akun dari halaman ini.
+
+function rolesPending(row: Row): string[] {
+  try {
+    const v = typeof row.roles === 'string' ? JSON.parse(row.roles) : row.roles;
+    return Array.isArray(v) ? v.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+app.get('/admin/tautan-sso', async ({ user, query }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const pending = await q<Row>(
+    "SELECT * FROM sso_tautan_pending WHERE status = 'PENDING' ORDER BY terakhir_terlihat DESC",
+  );
+  const ditolak = await q<Row>(
+    "SELECT * FROM sso_tautan_pending WHERE status = 'DITOLAK' ORDER BY terakhir_terlihat DESC",
+  );
+  const kandidat = await q<Row>(
+    'SELECT id, username, nama, peran FROM users WHERE aktif = 1 AND gezylogin_sub IS NULL ORDER BY peran, nama',
+  );
+  const tertaut = await q<Row>(
+    'SELECT username, nama, peran FROM users WHERE gezylogin_sub IS NOT NULL ORDER BY peran, nama',
+  );
+  const pesan = String((query as any).pesan || '');
+  const galat = String((query as any).galat || '');
+
+  const kartuPending = pending.map((row: any) => {
+    const roles = rolesPending(row);
+    const cocok = kandidat.filter((k: any) => peranCocok(k.peran, roles));
+    const opsi = cocok
+      .map((k: any) => `<option value="${k.id}">${esc(k.nama)} · ${esc(k.username)} · ${esc(k.peran)}</option>`)
+      .join('');
+    return `<div class="card"><h2>${esc(row.nama)} <span class="muted">(${esc(row.username)})</span></h2>
+    <p class="muted">Peran GezyLogin: ${esc(roles.join(', ') || '—')} · Terakhir terlihat: ${esc(String(row.terakhir_terlihat).slice(0, 16))}</p>
+    ${cocok.length
+      ? `<form method="post" action="/admin/tautan-sso/tautkan">
+      <input type="hidden" name="pendingId" value="${row.id}">
+      <label>Tautkan ke pengguna muse-piket</label>
+      <select name="userId" required>${opsi}</select>
+      <div class="row" style="margin-top:10px"><button class="btn">Tautkan</button></div></form>`
+      : '<p style="color:var(--warn)">Tidak ada pengguna lokal aktif yang belum tertaut dengan peran yang cocok. Buat/betulkan pengguna lokalnya dulu di menu Admin.</p>'}
+    <form method="post" action="/admin/tautan-sso/tolak" style="margin-top:10px">
+      <input type="hidden" name="pendingId" value="${row.id}">
+      <button class="btn danger">Tolak</button></form></div>`;
+  }).join('');
+
+  const barisDitolak = ditolak.map((row: any) => `<tr><td>${esc(row.nama)}<br><span class="muted">${esc(row.username)} · ${esc(rolesPending(row).join(', '))}</span></td>
+    <td>${esc(String(row.terakhir_terlihat).slice(0, 16))}</td>
+    <td><form method="post" action="/admin/tautan-sso/hapus"><input type="hidden" name="pendingId" value="${row.id}">
+    <button class="btn ghost">Hapus (boleh pending lagi)</button></form></td></tr>`).join('');
+
+  const body = `<h1>Tautan SSO</h1>
+  ${pesan ? `<div class="card"><p style="color:var(--ok)">${esc(pesan)}</p></div>` : ''}
+  ${galat ? `<div class="card"><p style="color:var(--bad)">${esc(galat)}</p></div>` : ''}
+  <p class="muted">Login GezyLogin yang username-nya sama persis dan perannya cocok tertaut otomatis. Yang masuk antrean ini adalah yang belum dikenal — tautkan manual ke pengguna muse-piket yang sudah ada. Sesudah ditautkan, login SSO berikutnya langsung masuk.</p>
+  ${kartuPending || '<div class="card"><p class="muted">Tidak ada antrean tautan SSO.</p></div>'}
+  ${ditolak.length ? `<div class="card"><h2>Ditolak</h2><table><tr><th>Akun GezyLogin</th><th>Terakhir terlihat</th><th>Aksi</th></tr>${barisDitolak}</table></div>` : ''}
+  <div class="card"><h2>Sudah tertaut (${tertaut.length})</h2>
+  ${tertaut.length ? `<table>${tertaut.map((x: any) => `<tr><td>${esc(x.nama)}<br><span class="muted">${esc(x.username)} · ${esc(x.peran)}</span></td></tr>`).join('')}</table>` : '<p class="muted">Belum ada pengguna yang tertaut ke GezyLogin.</p>'}</div>`;
+  return new Response(layout('Tautan SSO', u, body), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+});
+
+function kembaliTautanSso(set: any, kunci: 'pesan' | 'galat', teks: string) {
+  set.headers.location = `/admin/tautan-sso?${kunci}=${encodeURIComponent(teks)}`;
+  set.status = 302;
+  return '';
+}
+
+app.post('/admin/tautan-sso/tautkan', async ({ user, body, set }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const pendingId = Number((body as any).pendingId);
+  const userId = Number((body as any).userId);
+  const pending = await q1<Row>(
+    "SELECT * FROM sso_tautan_pending WHERE id = ? AND status = 'PENDING'",
+    [pendingId],
+  );
+  if (!pending) return kembaliTautanSso(set, 'galat', 'Antrean tautan tidak ditemukan atau sudah diproses.');
+  const target = await q1<User>('SELECT * FROM users WHERE id = ?', [userId]);
+  if (!target || !target.aktif) return kembaliTautanSso(set, 'galat', 'Pengguna muse-piket tidak ditemukan atau nonaktif.');
+  if (target.gezylogin_sub) {
+    return kembaliTautanSso(set, 'galat', `${target.nama} (${target.username}) sudah tertaut ke akun GezyLogin lain.`);
+  }
+  const sudah = await q1<Row>('SELECT id, nama, username FROM users WHERE gezylogin_sub = ?', [pending.gezylogin_sub]);
+  if (sudah) {
+    return kembaliTautanSso(set, 'galat', `Akun GezyLogin ${pending.username} sudah tertaut ke ${sudah.nama} (${sudah.username}).`);
+  }
+  if (!peranCocok(target.peran, rolesPending(pending))) {
+    return kembaliTautanSso(set, 'galat', `Peran tidak cocok: GezyLogin ${rolesPending(pending).join(', ') || '—'} vs muse-piket ${target.peran}.`);
+  }
+  const r: any = await q(
+    'UPDATE users SET gezylogin_sub = ? WHERE id = ? AND gezylogin_sub IS NULL',
+    [pending.gezylogin_sub, target.id],
+  );
+  if (!r || Number(r.affectedRows) !== 1) {
+    return kembaliTautanSso(set, 'galat', 'Penautan gagal karena data berubah; muat ulang halaman lalu coba lagi.');
+  }
+  await q('DELETE FROM sso_tautan_pending WHERE id = ?', [pending.id]);
+  await logAktivitas(u.id, 'taut_sso_admin', 'users', target.id, null, { username: pending.username });
+  return kembaliTautanSso(set, 'pesan', `${pending.nama} (${pending.username}) tertaut ke ${target.nama} (${target.username} · ${target.peran}). Login SSO berikutnya langsung masuk.`);
+});
+
+app.post('/admin/tautan-sso/tolak', async ({ user, body, set }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const pending = await q1<Row>('SELECT * FROM sso_tautan_pending WHERE id = ?', [Number((body as any).pendingId)]);
+  if (!pending) return kembaliTautanSso(set, 'galat', 'Antrean tautan tidak ditemukan.');
+  await q("UPDATE sso_tautan_pending SET status = 'DITOLAK' WHERE id = ?", [pending.id]);
+  await logAktivitas(u.id, 'tolak_sso_pending', 'sso_tautan_pending', pending.id, null, { username: pending.username });
+  return kembaliTautanSso(set, 'pesan', `Tautan ${pending.nama} (${pending.username}) ditolak. Hapus barisnya di daftar Ditolak bila kelak boleh mengantre lagi.`);
+});
+
+app.post('/admin/tautan-sso/hapus', async ({ user, body, set }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const pending = await q1<Row>('SELECT * FROM sso_tautan_pending WHERE id = ?', [Number((body as any).pendingId)]);
+  if (!pending) return kembaliTautanSso(set, 'galat', 'Baris tautan tidak ditemukan.');
+  await q('DELETE FROM sso_tautan_pending WHERE id = ?', [pending.id]);
+  await logAktivitas(u.id, 'hapus_sso_pending', 'sso_tautan_pending', pending.id, null, { username: pending.username });
+  return kembaliTautanSso(set, 'pesan', `Baris ${pending.nama} (${pending.username}) dihapus; login SSO berikutnya akan mengantre lagi bila belum tertaut.`);
 });
 
 app.post('/admin/kelas', async ({ user, body, set }) => {

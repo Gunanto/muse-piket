@@ -1,9 +1,10 @@
 import { esc, type Row } from './db';
 
-// Aturan versioning: versi aplikasi dimulai 1.0.0; SETIAP commit menaikkan
-// patch +1 (1.0.0 → 1.0.1 → 1.0.2, dst).
+// Aturan versioning (semver): patch untuk perbaikan, minor untuk fitur
+// baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
+// perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.1.0';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -77,6 +78,7 @@ const IKON: Record<string, string> = {
   anak: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   tema: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
   lonceng: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+  tautan: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
   keluar: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
 };
 
@@ -101,7 +103,12 @@ function menuUntuk(user: Row | null): MenuItem[] {
       { kunci: 'kartu', label: 'Kartu QR', href: '/kartu' },
     );
   }
-  if (user.peran === 'ADMIN') m.push({ kunci: 'admin', label: 'Admin', href: '/admin' });
+  if (user.peran === 'ADMIN') {
+    m.push(
+      { kunci: 'admin', label: 'Admin', href: '/admin' },
+      { kunci: 'tautan', label: 'Tautan SSO', href: '/admin/tautan-sso' },
+    );
+  }
   if (user.peran === 'MURID') m.push({ kunci: 'saya', label: 'Kehadiran Saya', href: '/saya' });
   if (user.peran === 'ORTU') m.push({ kunci: 'anak', label: 'Anak Saya', href: '/anak' });
   return m;
@@ -114,6 +121,7 @@ function kunciAktif(title: string): string {
   if (title === 'Rekap') return 'rekap';
   if (title === 'Kartu QR' || title === 'Kartu diterbitkan' || title === 'Cetak Kartu') return 'kartu';
   if (title === 'Admin') return 'admin';
+  if (title === 'Tautan SSO') return 'tautan';
   if (title === 'Kehadiran Saya') return 'saya';
   if (title === 'Anak Saya') return 'anak';
   return '';
@@ -169,12 +177,14 @@ export function loginPage(pesan = ''): string {
     'Masuk',
     null,
     `<div class="card" style="max-width:420px;margin:40px auto"><h1>Masuk muse-piket</h1>
-    <p class="muted">SMPN 1 Punggur — login username + kata sandi untuk admin, guru, murid, dan orang tua.</p>
+    <p class="muted">SMPN 1 Punggur — masuk dengan akun GezyLogin, atau username + kata sandi lokal untuk admin, guru, murid, dan orang tua.</p>
     ${pesan ? `<p style="color:var(--bad)">${esc(pesan)}</p>` : ''}
     <form method="post" action="/login">
     <label>Username</label><input name="username" autocomplete="username" required>
     <label>Kata sandi</label><input name="password" type="password" autocomplete="current-password" required>
     <div style="margin-top:14px"><button class="btn" style="width:100%">Masuk</button></div></form>
+    <p class="muted" style="text-align:center;margin:14px 0 8px">atau</p>
+    <a class="btn ghost" style="width:100%" href="/auth/sso/start">Masuk dengan GezyLogin</a>
     <p class="muted">Murid: username = NIS. Lupa kata sandi? Minta reset ke admin atau wali kelas.</p></div>`,
   );
 }

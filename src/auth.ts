@@ -9,6 +9,7 @@ export interface User extends Row {
   peran: 'ADMIN' | 'GURU' | 'MURID' | 'ORTU';
   aktif: number;
   harus_ganti_sandi: number;
+  gezylogin_sub?: string | null;
 }
 
 export async function hashPassword(pw: string): Promise<string> {
