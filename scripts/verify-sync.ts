@@ -175,7 +175,7 @@ check('simulasi tidak menulis: kelas tetap 1, murid tetap 2, ortu belum ada, nam
 
 // ---------- 3) Terapkan ----------
 const ter = await runSync({ mode: 'terapkan', triggeredBy, fetchFn: mockFetch as any });
-check('terapkan selesai tanpa galasan', ter.status === 'selesai' && ter.errors.length === 0,
+check('terapkan selesai tanpa baris gagal', ter.status === 'selesai' && ter.errors.length === 0,
   JSON.stringify(ter.errors));
 const kelas71 = await satu('SELECT * FROM kelas WHERE central_id = 11');
 check('kelas 7-1 dipertahankan namanya, tertaut pusat, wali terisi',

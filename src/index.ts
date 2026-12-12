@@ -14,6 +14,10 @@ import {
   directoryConfig, syncConfigured, startSync, listSyncRuns, getRunningRun,
   failStaleRuns, SYNC_GROUPS,
 } from './sync';
+import {
+  imporJadwal, imporPiket, TEMPLATE_JADWAL_CSV, TEMPLATE_PIKET_CSV,
+  type LaporanImpor,
+} from './impor-jadwal';
 
 const PORT = Number(process.env.PORT || 3106);
 const loginAttempts = new Map<string, { n: number; until: number }>();
@@ -937,40 +941,302 @@ app.get('/kartu/cetak', async ({ user, query }) => {
   return new Response(layout('Cetak Kartu', u, body), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
 });
 
+// ---------- Admin: landing + sub-menu ----------
+// Tugas admin dipecah jadi sub-menu (perintah Pak Gun 12 Des 2026):
+// /admin landing berisi kartu tautan, tiap tugas punya halamannya
+// sendiri, dan sub-nav tampil di semua halaman admin supaya pindah
+// antar tugas tidak perlu balik ke landing. Sidebar/bottombar cukup
+// satu tautan Admin ke landing.
+
+const ADMIN_SUBMENU = [
+  { kunci: 'sinkronisasi', label: 'Sinkronisasi', href: '/admin/sinkronisasi', keterangan: 'Tarik data master (kelas, guru, murid, ortu) dari GezyLogin.' },
+  { kunci: 'tautan-sso', label: 'Tautan SSO', href: '/admin/tautan-sso', keterangan: 'Tautkan login GezyLogin yang belum dikenal ke pengguna lokal.' },
+  { kunci: 'jadwal-pelajaran', label: 'Jadwal Pelajaran', href: '/admin/jadwal-pelajaran', keterangan: 'Tambah jadwal manual, impor CSV jadwal, dan daftar jadwal.' },
+  { kunci: 'jadwal-piket', label: 'Jadwal Piket', href: '/admin/jadwal-piket', keterangan: 'Atur guru piket per hari, manual atau impor CSV.' },
+  { kunci: 'pengguna', label: 'Pengguna', href: '/admin/pengguna', keterangan: 'Tambah pengguna, daftar pengguna, dan impor murid CSV.' },
+  { kunci: 'kelas', label: 'Kelas', href: '/admin/kelas', keterangan: 'Tambah kelas dan daftar kelas beserta wali kelasnya.' },
+  { kunci: 'pengaturan', label: 'Pengaturan', href: '/admin/pengaturan', keterangan: 'Batas terlambat dan pengaturan aplikasi.' },
+] as const;
+
+function adminSubnav(aktif: string): string {
+  return `<nav class="subnav" aria-label="Sub-menu Admin">${ADMIN_SUBMENU.map(
+    (m) => `<a href="${m.href}"${m.kunci === aktif ? ' class="on" aria-current="page"' : ''}>${m.label}</a>`,
+  ).join('')}</nav>`;
+}
+
+function adminHalaman(title: string, u: User, aktif: string, isi: string): Response {
+  const body = `<h1>${esc(title)}</h1>${adminSubnav(aktif)}${isi}`;
+  return new Response(layout(title, u, body), {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  });
+}
+
+function kartuPesan(pesan: string, galat: string): string {
+  return `${pesan ? `<div class="card"><p style="color:var(--ok)">${esc(pesan)}</p></div>` : ''}${galat ? `<div class="card"><p style="color:var(--bad)">${esc(galat)}</p></div>` : ''}`;
+}
+
+function laporanImporHtml(judul: string, laporan: LaporanImpor): string {
+  const barisGagal = laporan.errors.length
+    ? `<h2 style="margin-top:14px">Baris Gagal (${laporan.errors.length})</h2>
+      <div class="tabel-gulir"><table><tr><th>Baris</th><th>Isi</th><th>Alasan</th></tr>
+      ${laporan.errors.map((e) => `<tr><td>${e.baris || '—'}</td><td>${esc(e.isi)}</td><td>${esc(e.alasan)}</td></tr>`).join('')}
+      </table></div>`
+    : '<p class="muted">Tidak ada baris gagal.</p>';
+  const catatan = laporan.catatan.length
+    ? `<h2 style="margin-top:14px">Catatan</h2><ul class="muted">${laporan.catatan.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>`
+    : '';
+  return `<div class="card"><h2>${esc(judul)}</h2>
+  <table><tr><th>Dibuat</th><th>Diperbarui</th><th>Dilewati</th><th>Gagal</th><th>Dihapus (ganti total)</th><th>Dipertahankan</th></tr>
+  <tr><td>${laporan.dibuat}</td><td>${laporan.diperbarui}</td><td>${laporan.dilewati}</td><td>${laporan.gagal}</td><td>${laporan.dihapus}</td><td>${laporan.dipertahankan}</td></tr></table>
+  ${barisGagal}${catatan}</div>`;
+}
+
 app.get('/admin', async ({ user }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const hitung = await q1<Row>(
+    `SELECT
+       (SELECT COUNT(*) FROM kelas) AS kelas,
+       (SELECT COUNT(*) FROM jadwal) AS jadwal,
+       (SELECT COUNT(*) FROM jadwal_piket) AS piket,
+       (SELECT COUNT(*) FROM users WHERE peran = 'GURU' AND aktif = 1) AS guru,
+       (SELECT COUNT(*) FROM murid WHERE aktif = 1) AS murid,
+       (SELECT COUNT(*) FROM sso_tautan_pending WHERE status = 'PENDING') AS pending`,
+  );
+  const ringkasan: Record<string, string> = {
+    'jadwal-pelajaran': `${hitung?.jadwal ?? 0} jadwal tersimpan`,
+    'jadwal-piket': `${hitung?.piket ?? 0} guru piket terjadwal`,
+    pengguna: `${hitung?.guru ?? 0} guru aktif · ${hitung?.murid ?? 0} murid aktif`,
+    kelas: `${hitung?.kelas ?? 0} kelas`,
+    'tautan-sso': Number(hitung?.pending ?? 0) > 0
+      ? `${hitung?.pending} login menunggu ditautkan`
+      : 'Tidak ada antrean tautan',
+  };
+  const body = `<h1>Admin</h1>${adminSubnav('')}
+  <div class="kisi-admin">${ADMIN_SUBMENU.map(
+    (m) => `<div class="card"><h2>${m.label}</h2><p class="muted">${m.keterangan}</p>
+    ${ringkasan[m.kunci] ? `<p><span class="pill">${esc(ringkasan[m.kunci])}</span></p>` : ''}
+    <a class="btn" href="${m.href}">Buka ${m.label}</a></div>`,
+  ).join('')}</div>`;
+  return new Response(layout('Admin', u, body), {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  });
+});
+
+// ---------- Admin: Jadwal Pelajaran ----------
+
+async function halamanJadwalPelajaran(
+  u: User,
+  opts: { pesan?: string; galat?: string; laporan?: LaporanImpor } = {},
+): Promise<Response> {
   const kelas = await q<Row>('SELECT * FROM kelas ORDER BY nama');
-  const users = await q<Row>('SELECT id, username, nama, peran, aktif FROM users ORDER BY peran, nama');
-  const piket = await q<Row>('SELECT jp.*, u.nama AS guru_nama FROM jadwal_piket jp JOIN users u ON u.id = jp.guru_id ORDER BY jp.hari ASC, u.nama ASC');
-  const batas = await getSetting('batas_terlambat_menit', '10');
-  const body = `<h1>Admin</h1>
-  <div class="card"><h2>Sinkronisasi Data Master</h2><p class="muted">Tarik kelas, guru, murid, dan ortu dari GezyLogin (satu arah). Simulasi dulu untuk melihat laporannya sebelum menerapkan.</p><a class="btn" href="/admin/sinkronisasi">Buka Sinkronisasi</a></div>
-  <div class="card"><h2>Tautan SSO GezyLogin</h2><p class="muted">Login GezyLogin yang belum terhubung ke pengguna GezyPiket menunggu ditautkan manual di sana.</p><a class="btn" href="/admin/tautan-sso">Buka Tautan SSO</a></div>
-  <div class="card"><h2>Tambah kelas</h2><form method="post" action="/admin/kelas"><div class="row"><input name="nama" placeholder="Nama kelas, mis. VII-6" required><input name="tahun_ajaran" value="2026/2027"></div><button class="btn" style="margin-top:10px">Tambah kelas</button></form></div>
-  <div class="card"><h2>Tambah jadwal</h2><form method="post" action="/admin/jadwal"><div class="row">
+  const guru = await q<Row>(
+    "SELECT id, username, nama FROM users WHERE peran = 'GURU' AND aktif = 1 ORDER BY nama",
+  );
+  const jadwal = await q<Row>(
+    `SELECT j.*, k.nama AS kelas_nama, u.nama AS guru_nama
+     FROM jadwal j JOIN kelas k ON k.id = j.kelas_id JOIN users u ON u.id = j.guru_id
+     ORDER BY j.hari, j.jam_mulai, k.nama, j.mapel`,
+  );
+  const isi = `${kartuPesan(opts.pesan ?? '', opts.galat ?? '')}
+  ${opts.laporan ? laporanImporHtml('Laporan Impor Jadwal Pelajaran', opts.laporan) : ''}
+  <div class="card"><h2>Impor jadwal pelajaran (CSV)</h2>
+  <p class="muted">Format per baris: <b>kelas,guru,mapel,hari,jam_mulai,jam_selesai</b>. Baris header boleh ada.
+  Pemisah koma, titik koma, atau tab. Kelas boleh <b>7.1</b>, <b>7-1</b>, atau <b>VII-1</b>; guru tulis <b>NIP</b>
+  (nama persis hanya bila unik); hari nama Senin..Minggu atau angka 1..7; jam <b>07:00</b> atau <b>07.00</b>.
+  Kelas dan guru harus sudah ada (dari Sinkronisasi) — impor tidak membuat kelas/guru baru.
+  Jadwal yang sama persis dilewati, jam selesai yang beda diperbarui, bentrok kelas/guru dilaporkan sebagai baris gagal.</p>
+  <p class="muted">Contoh:<br><code>kelas,guru,mapel,hari,jam_mulai,jam_selesai<br>
+  7.1,196805121994121001,Matematika,Senin,07:00,08:20<br>
+  VII-2,196805121994121001,Matematika,Selasa,07.00,08.20</code></p>
+  <p><a class="btn ghost" href="/admin/jadwal-pelajaran/template.csv">Unduh template CSV</a></p>
+  <form method="post" action="/admin/impor-jadwal"
+    onsubmit="if(this.ganti_total.checked) return confirm('Hapus jadwal lama dulu? Jadwal yang sudah punya sesi absensi dipertahankan, sisanya dihapus lalu diganti isi CSV ini.')">
+  <label>Tempel CSV jadwal di sini</label>
+  <textarea name="csv" rows="8" placeholder="kelas,guru,mapel,hari,jam_mulai,jam_selesai&#10;7.1,196805121994121001,Matematika,Senin,07:00,08:20"></textarea>
+  <label class="check"><input type="checkbox" name="ganti_total" value="1">
+  <span><b>Hapus jadwal lama dulu</b> (ganti total, mis. pergantian semester). Jadwal yang sudah punya sesi absensi tidak dihapus.</span></label>
+  <button class="btn">Impor Jadwal</button></form></div>
+  <div class="card"><h2>Tambah jadwal manual</h2><form method="post" action="/admin/jadwal"><div class="row">
   <select name="kelas_id">${kelas.map((k: any) => `<option value="${k.id}">${esc(k.nama)}</option>`).join('')}</select>
-  <select name="guru_id">${users.filter((x: any) => x.peran === 'GURU').map((x: any) => `<option value="${x.id}">${esc(x.nama)}</option>`).join('')}</select>
-  <input name="mapel" placeholder="Mapel" required><input name="hari" type="number" min="1" max="7" placeholder="Hari 1=Senin" required>
-  <input name="jam_mulai" type="time" value="09:30" required><input name="jam_selesai" type="time" value="10:50" required></div>
+  <select name="guru_id">${guru.map((g: any) => `<option value="${g.id}">${esc(g.nama)} (${esc(g.username)})</option>`).join('')}</select>
+  <input name="mapel" placeholder="Mapel" required>
+  <select name="hari">${[1, 2, 3, 4, 5, 6, 7].map((h) => `<option value="${h}">${namaHari(h)}</option>`).join('')}</select>
+  <input name="jam_mulai" type="time" value="07:00" required><input name="jam_selesai" type="time" value="08:20" required></div>
   <button class="btn" style="margin-top:10px">Tambah jadwal</button></form></div>
+  <div class="card"><h2>Daftar jadwal (${jadwal.length})</h2>
+  ${jadwal.length
+    ? `<div class="tabel-gulir"><table><tr><th>Kelas</th><th>Mapel</th><th>Guru</th><th>Hari</th><th>Jam</th></tr>
+      ${jadwal.map((j: any) => `<tr><td>${esc(j.kelas_nama)}</td><td>${esc(j.mapel)}</td><td>${esc(j.guru_nama)}</td><td>${esc(namaHari(Number(j.hari)))}</td><td>${esc(String(j.jam_mulai).slice(0, 5))}–${esc(String(j.jam_selesai).slice(0, 5))}</td></tr>`).join('')}
+      </table></div>`
+    : '<p class="muted">Belum ada jadwal pelajaran. Impor CSV di atas atau tambah manual.</p>'}
+  </div>`;
+  return adminHalaman('Jadwal Pelajaran', u, 'jadwal-pelajaran', isi);
+}
+
+app.get('/admin/jadwal-pelajaran', async ({ user, query }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  return halamanJadwalPelajaran(u, {
+    pesan: String((query as any).pesan || ''),
+    galat: String((query as any).galat || ''),
+  });
+});
+
+app.get('/admin/jadwal-pelajaran/template.csv', async ({ user }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  return new Response(TEMPLATE_JADWAL_CSV, {
+    headers: {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="template-jadwal-pelajaran.csv"',
+    },
+  });
+});
+
+app.post('/admin/impor-jadwal', async ({ user, body }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const laporan = await imporJadwal(String((body as any).csv || ''), {
+    gantiTotal: String((body as any).ganti_total || '') === '1',
+    userId: u.id,
+  });
+  return halamanJadwalPelajaran(u, { laporan });
+});
+
+// ---------- Admin: Jadwal Piket ----------
+
+async function halamanJadwalPiket(
+  u: User,
+  opts: { pesan?: string; galat?: string; laporan?: LaporanImpor } = {},
+): Promise<Response> {
+  const guru = await q<Row>(
+    "SELECT id, username, nama FROM users WHERE peran = 'GURU' AND aktif = 1 ORDER BY nama",
+  );
+  const piket = await q<Row>(
+    'SELECT jp.*, u.nama AS guru_nama, u.username AS guru_username FROM jadwal_piket jp JOIN users u ON u.id = jp.guru_id ORDER BY jp.hari ASC, u.nama ASC',
+  );
+  const isi = `${kartuPesan(opts.pesan ?? '', opts.galat ?? '')}
+  ${opts.laporan ? laporanImporHtml('Laporan Impor Jadwal Piket', opts.laporan) : ''}
+  <div class="card"><h2>Impor jadwal piket (CSV)</h2>
+  <p class="muted">Format per baris: <b>hari,guru</b>. Baris header boleh ada. Pemisah koma, titik koma, atau tab.
+  Hari nama Senin..Sabtu atau angka 1..6; guru tulis <b>NIP</b> (nama persis hanya bila unik).
+  Satu guru hanya satu hari piket per minggu, maksimal 20 guru per hari. Yang sudah ada persis dilewati.</p>
+  <p class="muted">Contoh:<br><code>hari,guru<br>Senin,196805121994121001<br>Senin,197203152005011002<br>Selasa,198001012006041003</code></p>
+  <p><a class="btn ghost" href="/admin/jadwal-piket/template.csv">Unduh template CSV</a></p>
+  <form method="post" action="/admin/impor-piket"
+    onsubmit="if(this.ganti_total.checked) return confirm('Hapus semua jadwal piket lama dulu, lalu ganti dengan isi CSV ini?')">
+  <label>Tempel CSV piket di sini</label>
+  <textarea name="csv" rows="8" placeholder="hari,guru&#10;Senin,196805121994121001"></textarea>
+  <label class="check"><input type="checkbox" name="ganti_total" value="1">
+  <span><b>Hapus jadwal piket lama dulu</b> (ganti total, mis. pergantian semester).</span></label>
+  <button class="btn">Impor Jadwal Piket</button></form></div>
+  <div class="card"><h2>Tambah jadwal piket manual</h2>
+  <p class="muted">Piket diatur per hari (Senin–Sabtu). Satu hari boleh diisi banyak guru piket; satu guru hanya satu hari piket per minggu.</p>
+  <form method="post" action="/admin/piket"><div class="row">
+  <select name="hari" required>${[1, 2, 3, 4, 5, 6].map((h) => `<option value="${h}" ${h === hariIni() ? 'selected' : ''}>${namaHari(h)}</option>`).join('')}</select>
+  <select name="guru_id">${guru.map((g: any) => `<option value="${g.id}">${esc(g.nama)} (${esc(g.username)})</option>`).join('')}</select></div>
+  <button class="btn" style="margin-top:10px">Simpan jadwal piket</button></form></div>
+  <div class="card"><h2>Jadwal piket (${piket.length})</h2>
+  ${piket.length
+    ? `<div class="tabel-gulir"><table><tr><th>Hari</th><th>Guru piket</th><th>NIP</th></tr>
+      ${piket.map((p: any) => `<tr><td>${esc(namaHari(Number(p.hari)))}</td><td>${esc(p.guru_nama)}</td><td>${esc(p.guru_username)}</td></tr>`).join('')}
+      </table></div>`
+    : '<p class="muted">Belum ada jadwal piket. Impor CSV di atas atau tambah manual.</p>'}
+  </div>`;
+  return adminHalaman('Jadwal Piket', u, 'jadwal-piket', isi);
+}
+
+app.get('/admin/jadwal-piket', async ({ user, query }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  return halamanJadwalPiket(u, {
+    pesan: String((query as any).pesan || ''),
+    galat: String((query as any).galat || ''),
+  });
+});
+
+app.get('/admin/jadwal-piket/template.csv', async ({ user }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  return new Response(TEMPLATE_PIKET_CSV, {
+    headers: {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="template-jadwal-piket.csv"',
+    },
+  });
+});
+
+app.post('/admin/impor-piket', async ({ user, body }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const laporan = await imporPiket(String((body as any).csv || ''), {
+    gantiTotal: String((body as any).ganti_total || '') === '1',
+    userId: u.id,
+  });
+  return halamanJadwalPiket(u, { laporan });
+});
+
+// ---------- Admin: Pengguna ----------
+
+app.get('/admin/pengguna', async ({ user, query }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const users = await q<Row>('SELECT id, username, nama, peran, aktif FROM users ORDER BY peran, nama');
+  const perPeran = ['ADMIN', 'GURU', 'MURID', 'ORTU']
+    .map((p) => `${p} ${users.filter((x: any) => x.peran === p).length}`)
+    .join(' · ');
+  const isi = `${kartuPesan(String((query as any).pesan || ''), String((query as any).galat || ''))}
   <div class="card"><h2>Tambah pengguna</h2><form method="post" action="/admin/pengguna"><div class="row">
   <input name="username" placeholder="Username" required><input name="nama" placeholder="Nama" required>
   <select name="peran"><option>ADMIN</option><option>GURU</option><option>MURID</option><option>ORTU</option></select>
   <input name="password" placeholder="Kata sandi awal" required></div><button class="btn" style="margin-top:10px">Tambah pengguna</button></form>
-  <p class="muted">Akun murid/ortu juga bisa diterbitkan massal dari impor murid (username murid = NIS).</p></div>
-  <div class="card"><h2>Jadwal piket</h2><p class="muted">Piket diatur per hari (Senin–Sabtu). Satu hari boleh diisi banyak guru piket; satu guru hanya satu hari piket per minggu.</p><form method="post" action="/admin/piket"><div class="row">
-  <select name="hari" required>${[1, 2, 3, 4, 5, 6].map((h) => `<option value="${h}" ${h === hariIni() ? 'selected' : ''}>${namaHari(h)}</option>`).join('')}</select>
-  <select name="guru_id">${users.filter((x: any) => x.peran === 'GURU').map((x: any) => `<option value="${x.id}">${esc(x.nama)}</option>`).join('')}</select></div>
-  <button class="btn" style="margin-top:10px">Simpan jadwal piket</button></form>
-  <table><tr><th>Hari</th><th>Guru piket</th></tr>${piket.map((p: any) => `<tr><td>${esc(namaHari(p.hari))}</td><td>${esc(p.guru_nama)}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">Belum ada jadwal piket.</td></tr>'}</table></div>
-  <div class="card"><h2>Pengaturan</h2><form method="post" action="/admin/pengaturan"><label>Batas terlambat (menit)</label>
-  <input name="batas_terlambat_menit" type="number" value="${esc(batas)}"><button class="btn" style="margin-top:10px">Simpan</button></form></div>
+  <p class="muted">Akun guru/murid/ortu sebaiknya datang dari Sinkronisasi GezyLogin. Akun murid/ortu juga bisa diterbitkan massal dari impor murid (username murid = NIS).</p></div>
   <div class="card"><h2>Impor murid (CSV)</h2><form method="post" action="/admin/import"><label>Format per baris: nis,nama,kelas[,L/P]</label>
   <textarea name="csv" rows="6" placeholder="133843832,ALIF NUR HIDAYAT,VII-6,L"></textarea>
   <button class="btn" style="margin-top:10px">Impor</button></form></div>
-  <div class="card"><h2>Pengguna</h2><table>${users.map((x: any) => `<tr><td>${esc(x.nama)}<br><span class="muted">${esc(x.username)} · ${esc(x.peran)}</span></td><td>${x.aktif ? 'Aktif' : 'Nonaktif'}</td></tr>`).join('')}</table></div>`;
-  return new Response(layout('Admin', u, body), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+  <div class="card"><h2>Pengguna (${users.length})</h2><p class="muted">${esc(perPeran)}</p>
+  <div class="tabel-gulir"><table>${users.map((x: any) => `<tr><td>${esc(x.nama)}<br><span class="muted">${esc(x.username)} · ${esc(x.peran)}</span></td><td>${x.aktif ? 'Aktif' : 'Nonaktif'}</td></tr>`).join('')}</table></div></div>`;
+  return adminHalaman('Pengguna', u, 'pengguna', isi);
+});
+
+// ---------- Admin: Kelas ----------
+
+app.get('/admin/kelas', async ({ user, query }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const kelas = await q<Row>(
+    `SELECT k.*, u.nama AS wali_nama,
+       (SELECT COUNT(*) FROM murid m WHERE m.kelas_id = k.id AND m.aktif = 1) AS jumlah_murid
+     FROM kelas k LEFT JOIN users u ON u.id = k.wali_kelas_id
+     ORDER BY k.nama`,
+  );
+  const isi = `${kartuPesan(String((query as any).pesan || ''), String((query as any).galat || ''))}
+  <div class="card"><h2>Tambah kelas</h2>
+  <p class="muted">Kelas sebaiknya datang dari Sinkronisasi GezyLogin; tambah manual hanya untuk kelas lokal khusus.</p>
+  <form method="post" action="/admin/kelas"><div class="row"><input name="nama" placeholder="Nama kelas, mis. VII-6" required><input name="tahun_ajaran" value="2026/2027"></div><button class="btn" style="margin-top:10px">Tambah kelas</button></form></div>
+  <div class="card"><h2>Daftar kelas (${kelas.length})</h2>
+  ${kelas.length
+    ? `<div class="tabel-gulir"><table><tr><th>Kelas</th><th>Tahun ajaran</th><th>Semester</th><th>Wali kelas</th><th>Murid aktif</th></tr>
+      ${kelas.map((k: any) => `<tr><td>${esc(k.nama)}</td><td>${esc(k.tahun_ajaran ?? '—')}</td><td>${esc(k.semester ?? '—')}</td><td>${esc(k.wali_nama ?? '—')}</td><td>${k.jumlah_murid}</td></tr>`).join('')}
+      </table></div>`
+    : '<p class="muted">Belum ada kelas. Jalankan Sinkronisasi dulu.</p>'}
+  </div>`;
+  return adminHalaman('Kelas', u, 'kelas', isi);
+});
+
+// ---------- Admin: Pengaturan ----------
+
+app.get('/admin/pengaturan', async ({ user, query }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const batas = await getSetting('batas_terlambat_menit', '10');
+  const isi = `${kartuPesan(String((query as any).pesan || ''), String((query as any).galat || ''))}
+  <div class="card"><h2>Pengaturan</h2><form method="post" action="/admin/pengaturan">
+  <label>Batas terlambat (menit sesudah jam mulai jadwal)</label>
+  <input name="batas_terlambat_menit" type="number" min="0" value="${esc(batas)}">
+  <button class="btn" style="margin-top:10px">Simpan</button></form></div>`;
+  return adminHalaman('Pengaturan', u, 'pengaturan', isi);
 });
 
 
@@ -1043,7 +1309,7 @@ app.get('/admin/sinkronisasi', async ({ user, query }) => {
     ? `<div class="card"><h2>Riwayat</h2><table><tr><th>Mulai</th><th>Mode</th><th>Status</th><th>Selesai</th></tr>${runs.map((r: any) => `<tr><td>${esc(String(r.started_at).slice(0, 16))}</td><td>${esc(r.mode)}</td><td>${esc(r.status)}</td><td>${r.finished_at ? esc(String(r.finished_at).slice(0, 16)) : '—'}</td></tr>`).join('')}</table></div>`
     : '';
 
-  const body = `<h1>Sinkronisasi</h1>
+  const body = `<h1>Sinkronisasi</h1>${adminSubnav('sinkronisasi')}
   ${pesan ? `<div class="card"><p style="color:var(--ok)">${esc(pesan)}</p></div>` : ''}
   ${galat ? `<div class="card"><p style="color:var(--bad)">${esc(galat)}</p></div>` : ''}
   <div class="card"><h2>Data master GezyLogin → GezyPiket</h2>
@@ -1125,7 +1391,7 @@ app.get('/admin/tautan-sso', async ({ user, query }) => {
       <label>Tautkan ke pengguna GezyPiket</label>
       <select name="userId" required>${opsi}</select>
       <div class="row" style="margin-top:10px"><button class="btn">Tautkan</button></div></form>`
-      : '<p style="color:var(--warn)">Tidak ada pengguna lokal aktif yang belum tertaut dengan peran yang cocok. Buat/betulkan pengguna lokalnya dulu di menu Admin.</p>'}
+      : '<p style="color:var(--warn)">Tidak ada pengguna lokal aktif yang belum tertaut dengan peran yang cocok. Buat/betulkan pengguna lokalnya dulu di Admin → Pengguna.</p>'}
     <form method="post" action="/admin/tautan-sso/tolak" style="margin-top:10px">
       <input type="hidden" name="pendingId" value="${row.id}">
       <button class="btn danger">Tolak</button></form></div>`;
@@ -1136,7 +1402,7 @@ app.get('/admin/tautan-sso', async ({ user, query }) => {
     <td><form method="post" action="/admin/tautan-sso/hapus"><input type="hidden" name="pendingId" value="${row.id}">
     <button class="btn ghost">Hapus (boleh pending lagi)</button></form></td></tr>`).join('');
 
-  const body = `<h1>Tautan SSO</h1>
+  const body = `<h1>Tautan SSO</h1>${adminSubnav('tautan-sso')}
   ${pesan ? `<div class="card"><p style="color:var(--ok)">${esc(pesan)}</p></div>` : ''}
   ${galat ? `<div class="card"><p style="color:var(--bad)">${esc(galat)}</p></div>` : ''}
   <p class="muted">Login GezyLogin yang username-nya sama persis dan perannya cocok tertaut otomatis. Yang masuk antrean ini adalah yang belum dikenal — tautkan manual ke pengguna GezyPiket yang sudah ada. Sesudah ditautkan, login SSO berikutnya langsung masuk.</p>
@@ -1211,7 +1477,7 @@ app.post('/admin/kelas', async ({ user, body, set }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
   await q('INSERT INTO kelas (nama, tahun_ajaran) VALUES (?, ?)', [(body as any).nama, (body as any).tahun_ajaran || '2026/2027']);
-  set.headers.location = '/admin';
+  set.headers.location = `/admin/kelas?pesan=${encodeURIComponent(`Kelas ${(body as any).nama} ditambahkan.`)}`;
   set.status = 302;
   return '';
 });
@@ -1221,7 +1487,7 @@ app.post('/admin/jadwal', async ({ user, body, set }) => {
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
   const b = body as any;
   await q('INSERT INTO jadwal (kelas_id, guru_id, mapel, hari, jam_mulai, jam_selesai) VALUES (?, ?, ?, ?, ?, ?)', [b.kelas_id, b.guru_id, b.mapel, b.hari, b.jam_mulai, b.jam_selesai]);
-  set.headers.location = '/admin';
+  set.headers.location = `/admin/jadwal-pelajaran?pesan=${encodeURIComponent(`Jadwal ${b.mapel} hari ${namaHari(Number(b.hari))} ditambahkan.`)}`;
   set.status = 302;
   return '';
 });
@@ -1231,7 +1497,7 @@ app.post('/admin/pengguna', async ({ user, body, set }) => {
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
   const b = body as any;
   await q('INSERT INTO users (username, password_hash, nama, peran, harus_ganti_sandi) VALUES (?, ?, ?, ?, 1)', [b.username, await hashPassword(b.password), b.nama, b.peran]);
-  set.headers.location = '/admin';
+  set.headers.location = `/admin/pengguna?pesan=${encodeURIComponent(`Pengguna ${b.nama} (${b.username}) ditambahkan.`)}`;
   set.status = 302;
   return '';
 });
@@ -1240,40 +1506,43 @@ app.post('/admin/piket', async ({ user, body, set }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
   const b = body as any;
+  const kembaliPiket = (kunci: 'pesan' | 'galat', teks: string) => {
+    set.headers.location = `/admin/jadwal-piket?${kunci}=${encodeURIComponent(teks)}`;
+    set.status = 302;
+    return '';
+  };
   const hari = Number(b.hari);
   if (!Number.isInteger(hari) || hari < 1 || hari > 6) {
-    return new Response('Hari piket harus 1–6 (Senin–Sabtu)', { status: 422 });
+    return kembaliPiket('galat', 'Hari piket harus Senin–Sabtu.');
   }
   const guru = await q1<Row>('SELECT id, nama, peran FROM users WHERE id = ?', [b.guru_id]);
   if (!guru || guru.peran !== 'GURU') {
-    return new Response('Guru piket tidak ditemukan atau bukan guru', { status: 422 });
+    return kembaliPiket('galat', 'Guru piket tidak ditemukan atau bukan guru.');
   }
   const sudahHari = await q1('SELECT id FROM jadwal_piket WHERE hari = ? AND guru_id = ?', [hari, guru.id]);
   if (sudahHari) {
-    return new Response(`Guru ${guru.nama} sudah terjadwal piket hari ${namaHari(hari)}`, { status: 409 });
+    return kembaliPiket('galat', `Guru ${guru.nama} sudah terjadwal piket hari ${namaHari(hari)}.`);
   }
   const hariLain = await q1<Row>('SELECT hari FROM jadwal_piket WHERE guru_id = ?', [guru.id]);
   if (hariLain) {
-    return new Response(`Guru ${guru.nama} sudah piket hari ${namaHari(hariLain.hari)} — satu guru hanya satu hari piket per minggu`, { status: 409 });
+    return kembaliPiket('galat', `Guru ${guru.nama} sudah piket hari ${namaHari(hariLain.hari)} — satu guru hanya satu hari piket per minggu.`);
   }
   try {
     await q('INSERT INTO jadwal_piket (hari, guru_id) VALUES (?, ?)', [hari, guru.id]);
   } catch (e: any) {
     if (e?.errno === 1062) {
-      return new Response('Jadwal piket bentrok: guru atau hari itu sudah terdaftar', { status: 409 });
+      return kembaliPiket('galat', 'Jadwal piket bentrok: guru atau hari itu sudah terdaftar.');
     }
     throw e;
   }
-  set.headers.location = '/admin';
-  set.status = 302;
-  return '';
+  return kembaliPiket('pesan', `Guru ${guru.nama} terjadwal piket hari ${namaHari(hari)}.`);
 });
 
 app.post('/admin/pengaturan', async ({ user, body, set }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
   await q('INSERT INTO pengaturan (kunci, nilai) VALUES (?, ?) ON DUPLICATE KEY UPDATE nilai = VALUES(nilai)', ['batas_terlambat_menit', String((body as any).batas_terlambat_menit || 10)]);
-  set.headers.location = '/admin';
+  set.headers.location = `/admin/pengaturan?pesan=${encodeURIComponent('Pengaturan disimpan.')}`;
   set.status = 302;
   return '';
 });
@@ -1293,7 +1562,7 @@ app.post('/admin/import', async ({ user, body, set }) => {
     }
     await q('INSERT INTO murid (nis, nama, kelas_id, jenis_kelamin) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE nama = VALUES(nama), kelas_id = VALUES(kelas_id)', [nis, nama, k.id, jk === 'P' ? 'P' : 'L']);
   }
-  set.headers.location = '/admin';
+  set.headers.location = `/admin/pengguna?pesan=${encodeURIComponent('Impor murid selesai.')}`;
   set.status = 302;
   return '';
 });

@@ -4,7 +4,7 @@ import { esc, type Row } from './db';
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.2.1';
+export const APP_VERSION = '1.3.0';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -48,6 +48,15 @@ th{color:var(--muted);font-size:13px}
 .pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:13px;background:var(--card2);border:1px solid var(--line)}
 .pill.ok{background:var(--ok);color:#fff;border-color:var(--ok)}.pill.warn{background:var(--warn);color:#fff;border-color:var(--warn)}
 .pill.bad{background:var(--bad);color:#fff;border-color:var(--bad)}
+.subnav{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 12px;margin-bottom:6px;scrollbar-width:thin}
+.subnav a{flex:none;display:inline-flex;align-items:center;min-height:44px;padding:9px 16px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--text);text-decoration:none;font-size:15px}
+.subnav a.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+.kisi-admin{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
+.kisi-admin .card{margin-bottom:0}
+.tabel-gulir{max-height:520px;overflow:auto}
+.tabel-gulir th{position:sticky;top:0;background:var(--card)}
+.check{display:flex;gap:10px;align-items:flex-start;margin:12px 0;font-size:15px;color:var(--text)}
+.check input{width:auto;margin-top:3px;flex:none}
 .big{font-size:44px;font-weight:800;text-align:center;margin:8px 0}
 .scanbox{border:3px solid var(--accent);border-radius:16px;overflow:hidden;background:#000;min-height:280px}
 .scanbox video{width:100%;display:block}
@@ -105,11 +114,9 @@ function menuUntuk(user: Row | null): MenuItem[] {
     );
   }
   if (user.peran === 'ADMIN') {
-    m.push(
-      { kunci: 'admin', label: 'Admin', href: '/admin' },
-      { kunci: 'tautan', label: 'Tautan SSO', href: '/admin/tautan-sso' },
-      { kunci: 'sinkronisasi', label: 'Sinkronisasi', href: '/admin/sinkronisasi' },
-    );
+    // Satu tautan Admin ke landing; tugas-tugas admin dipecah jadi
+    // sub-menu di dalam halaman admin (sub-nav), bukan di sidebar.
+    m.push({ kunci: 'admin', label: 'Admin', href: '/admin' });
   }
   if (user.peran === 'MURID') m.push({ kunci: 'saya', label: 'Kehadiran Saya', href: '/saya' });
   if (user.peran === 'ORTU') m.push({ kunci: 'anak', label: 'Anak Saya', href: '/anak' });
@@ -122,9 +129,10 @@ function kunciAktif(title: string): string {
   if (title === 'Absensi Siswa') return 'absensi';
   if (title === 'Rekap') return 'rekap';
   if (title === 'Kartu QR' || title === 'Kartu diterbitkan' || title === 'Cetak Kartu') return 'kartu';
-  if (title === 'Admin') return 'admin';
-  if (title === 'Tautan SSO') return 'tautan';
-  if (title === 'Sinkronisasi') return 'sinkronisasi';
+  if ([
+    'Admin', 'Sinkronisasi', 'Tautan SSO', 'Jadwal Pelajaran',
+    'Jadwal Piket', 'Pengguna', 'Kelas', 'Pengaturan',
+  ].includes(title)) return 'admin';
   if (title === 'Kehadiran Saya') return 'saya';
   if (title === 'Anak Saya') return 'anak';
   return '';

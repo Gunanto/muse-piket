@@ -23,7 +23,9 @@ status awal Belum absen (bukan Alpa), daftar Belum Absen pagi, rekap per sesi + 
 Fase 2 (belum dibangun): izin pulang awal, rekap bulanan + ekspor Excel, laporan
 harian kirim WA/Telegram, kunci sesi, backup/restore JSON.
 Fase 3: SSO GezyLogin SELESAI di 1.1.0 (lihat bagian SSO di bawah);
-sinkronisasi data master SELESAI di 1.2.0 (lihat bagian Sinkronisasi).
+sinkronisasi data master SELESAI di 1.2.0 (lihat bagian Sinkronisasi);
+impor CSV jadwal pelajaran + jadwal piket dan sub-menu Admin SELESAI
+di 1.3.0 (lihat bagian Impor jadwal).
 
 ## SSO GezyLogin (1.1.0)
 
@@ -106,6 +108,75 @@ Tanpa `GEZYLOGIN_CLIENT_SECRET`, halaman Sinkronisasi menampilkan
 status belum dikonfigurasi beserta petunjuk di atas. Seed GezyLogin
 tidak menimpa `client_type`/`client_secret` klien, jadi konfigurasi
 confidential aman dari `bun seed.ts` berikutnya.
+
+## Menu Admin + impor jadwal (1.3.0)
+
+Tugas admin dipecah jadi sub-menu. `/admin` adalah landing berisi
+kartu tautan; sub-nav tampil di semua halaman admin:
+
+1. **Sinkronisasi** (`/admin/sinkronisasi`) — data master GezyLogin.
+2. **Tautan SSO** (`/admin/tautan-sso`) — antrean tautan login.
+3. **Jadwal Pelajaran** (`/admin/jadwal-pelajaran`) — tambah manual,
+   impor CSV, daftar jadwal.
+4. **Jadwal Piket** (`/admin/jadwal-piket`) — form piket, impor CSV,
+   tabel piket.
+5. **Pengguna** (`/admin/pengguna`) — tambah pengguna, daftar
+   pengguna, impor murid CSV.
+6. **Kelas** (`/admin/kelas`) — tambah kelas, daftar kelas + wali.
+7. **Pengaturan** (`/admin/pengaturan`) — batas terlambat.
+
+Jadwal pelajaran dan jadwal piket adalah data operasional lokal —
+tidak ada di GezyLogin pusat, jadi tidak ikut sinkronisasi. Keduanya
+diisi lewat impor CSV (tempel di textarea sub-menu terkait, atau
+unduh template CSV-nya). Laporan impor menampilkan hitungan
+dibuat/diperbarui/dilewati/gagal + tabel **Baris Gagal** beserta
+alasannya; baris yang gagal tidak menggagalkan baris lain.
+
+Format jadwal pelajaran, satu baris per jadwal:
+
+```csv
+kelas,guru,mapel,hari,jam_mulai,jam_selesai
+7.1,196805121994121001,Matematika,Senin,07:00,08:20
+VII-2,196805121994121001,Matematika,Selasa,07.00,08.20
+```
+
+Format jadwal piket, satu baris per guru piket:
+
+```csv
+hari,guru
+Senin,196805121994121001
+Senin,197203152005011002
+Selasa,198001012006041003
+```
+
+Aturan format: baris header opsional (urutan kolom mengikuti header
+bila ada); pemisah koma, titik koma (CSV Excel Indonesia), atau tab
+(tempel dari Excel); kelas boleh `7.1`/`7-1`/`VII-1`; guru ditulis
+NIP (nama persis hanya bila unik, hanya peran guru aktif); hari nama
+Senin..Minggu atau angka 1..7 (piket hanya Senin..Sabtu); jam
+`HH:MM` atau `HH.MM`, jam selesai harus sesudah jam mulai.
+
+Aturan isi:
+
+- Kelas dan guru harus sudah ada (dari Sinkronisasi). Impor tidak
+  membuat kelas/guru baru diam-diam; yang tidak ditemukan atau
+  ambigu menjadi baris gagal beralasan.
+- Jadwal idempoten dengan kunci (kelas, guru, mapel, hari,
+  jam_mulai): sama persis dilewati, jam selesai beda diperbarui.
+  Impor ulang berkas yang sama aman.
+- Bentrok — kelas yang sama dua mapel bersamaan, atau guru yang
+  sama dua kelas bersamaan — menjadi baris gagal beralasan bentrok.
+- Piket: satu guru satu hari per minggu, maksimal 20 guru per hari.
+- Checkbox **Hapus jadwal lama dulu** (ganti total, mis. pergantian
+  semester), terpisah untuk jadwal pelajaran dan piket, dengan
+  konfirmasi. Jadwal pelajaran yang sudah punya sesi absensi tidak
+  dihapus (riwayat kehadiran dipertahankan, jumlahnya dilaporkan);
+  jadwal piket lama dihapus semua. Tanpa checkbox, impor hanya
+  menambah/memperbarui.
+
+Sesudah jadwal terisi, sesi absensi terbuka per jadwal: guru membuka
+menu Scan/Absensi Siswa, memilih jadwal hari itu, dan baris
+Belum absen dibuat untuk semua murid kelas.
 
 ## Menjalankan lokal
 
