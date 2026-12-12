@@ -1,5 +1,5 @@
 import { Elysia, t } from 'elysia';
-import { pool, q, q1, getSetting, todayStr, tanggalStr, esc, namaHari, hariIni, type Row } from './db';
+import { pool, q, q1, getSetting, todayStr, tanggalStr, esc, namaHari, hariIni, hariDariTanggal, type Row } from './db';
 import {
   hashPassword, verifyPassword, createSession, destroySession, userFromToken,
   logAktivitas, isPiketOnDuty, sha256, type User,
@@ -31,6 +31,7 @@ import {
   normalisasiNomorWa, samarkanNomor, perluDihubungi, teksPesanWa,
   tautanWaMe, jenisHubungiValid, LABEL_JENIS_HUBUNGI, type JenisHubungi,
 } from './wa';
+import { sapaanBeranda } from './sapaan';
 
 const PORT = Number(process.env.PORT || 3106);
 const loginAttempts = new Map<string, { n: number; until: number }>();
@@ -1126,6 +1127,19 @@ app.get('/', async ({ user, set }) => {
   const tanggal = todayStr();
   if (u.peran === 'GURU' || u.peran === 'ADMIN') {
     data.piketHariIni = await isPiketOnDuty(u, tanggal);
+    // Sapaan Beranda (1.8.0): status piket dari jadwal_piket hari
+    // ini zona Asia/Jakarta (bukan zona server), sebutan Bpk./Ibu
+    // dari users.jenis_kelamin hasil Sinkronisasi.
+    const jadwalSaya = await q1<Row>('SELECT hari FROM jadwal_piket WHERE guru_id = ?', [u.id]);
+    const sekarangWib = wibDariDate(new Date());
+    data.sapaan = sapaanBeranda({
+      nama: u.nama,
+      peran: u.peran,
+      jenisKelamin: u.jenis_kelamin ?? null,
+      hariPiket: jadwalSaya ? Number(jadwalSaya.hari) : null,
+      hariIni: hariDariTanggal(sekarangWib.tanggal),
+      menitWib: sekarangWib.menit,
+    });
     data.piketCadangan = u.peran === 'ADMIN';
     const { perKelas, total } = await ringkasanHarian(tanggal);
     data.ringkasan = total;
@@ -2741,7 +2755,7 @@ app.get('/admin/sinkronisasi', async ({ user, query }) => {
   ${pesan ? `<div class="card"><p style="color:var(--ok)">${esc(pesan)}</p></div>` : ''}
   ${galat ? `<div class="card"><p style="color:var(--bad)">${esc(galat)}</p></div>` : ''}
   <div class="card"><h2>Data master GezyLogin → GezyPiket</h2>
-  <p class="muted">Satu arah: periode aktif, kelas + wali, guru/staf, murid enrolmen aktif, dan ortu beserta relasinya ditarik dari pusat, termasuk <b>nomor HP (phone)</b> guru/murid/ortu untuk WA Perlu Dihubungi — pusat menang termasuk nomor yang dikosongkan. Yang tidak disentuh: jadwal piket, kartu QR, sesi absensi harian, kehadiran, laporan, dan kata sandi lokal. Murid yang hilang dari pusat dinonaktifkan, tidak dihapus. Admin lokal murni tidak dinonaktifkan.</p>
+  <p class="muted">Satu arah: periode aktif, kelas + wali, guru/staf, murid enrolmen aktif, dan ortu beserta relasinya ditarik dari pusat, termasuk <b>nomor HP (phone)</b> guru/murid/ortu untuk WA Perlu Dihubungi dan <b>jenis kelamin (L/P)</b> untuk sapaan Beranda Bpk./Ibu — pusat menang termasuk yang dikosongkan. Yang tidak disentuh: jadwal piket, kartu QR, sesi absensi harian, kehadiran, laporan, dan kata sandi lokal. Murid yang hilang dari pusat dinonaktifkan, tidak dihapus. Admin lokal murni tidak dinonaktifkan.</p>
   ${statusKonfig}
   ${tombol}
   </div>

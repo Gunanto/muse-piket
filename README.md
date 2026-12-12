@@ -54,7 +54,9 @@ dicabut dari GezyPiket, milik GezyTeach; lihat bagian Absensi harian);
 **izin meninggalkan sekolah SELESAI di 1.6.0** (lihat bagian
 Izin Meninggalkan Sekolah);
 **kirim WA per murid "Perlu Dihubungi" SELESAI di 1.7.0** (lihat
-bagian Perlu Dihubungi).
+bagian Perlu Dihubungi);
+**sapaan Beranda + status piket SELESAI di 1.8.0** (lihat bagian
+Sapaan Beranda).
 
 ## SSO GezyLogin (1.1.0)
 
@@ -105,8 +107,10 @@ aktif, kelas (kode kanonis `7.1` dicocokkan ke nama lokal `7-1`/
 `VII-1` dsb; nama tampil lokal tidak diganti) + wali kelas, guru/staf
 (penugasan + wali kelas + guru wali), murid enrolmen aktif + akun
 MURID-nya, ortu + relasi ortu-murid, termasuk **nomor HP (`phone`)**
-guru/murid/ortu untuk WA Perlu Dihubungi (1.7.0). Pusat menang untuk
-data master itu: nama, peran, kelas, nomor HP (termasuk yang
+guru/murid/ortu untuk WA Perlu Dihubungi (1.7.0) dan
+**jenis kelamin (`jenis_kelamin` L/P)** untuk sapaan Beranda
+Bpk./Ibu (1.8.0). Pusat menang untuk
+data master itu: nama, peran, kelas, nomor HP + jenis kelamin (termasuk yang
 dikosongkan), dan status aktif mengikuti pusat; pengguna
 yang dinonaktifkan pusat dinonaktifkan lokal dan sesinya dicabut.
 
@@ -139,6 +143,26 @@ Tanpa `GEZYLOGIN_CLIENT_SECRET`, halaman Sinkronisasi menampilkan
 status belum dikonfigurasi beserta petunjuk di atas. Seed GezyLogin
 tidak menimpa `client_type`/`client_secret` klien, jadi konfigurasi
 confidential aman dari `bun seed.ts` berikutnya.
+
+## Sapaan Beranda + status piket (1.8.0)
+
+Beranda guru menyapa menurut jam WIB — **Selamat pagi** (< 11.00),
+**siang** (11.00–14.59), **sore** (15.00–17.59), **malam**
+(>= 18.00) — dengan sebutan **Bpk.**/**Ibu** otomatis dari
+`users.jenis_kelamin` (migrasi 009), mis. "Selamat pagi, Bpk. AGUS
+MAHARDIKA". Di bawahnya status piket hari ini (zona Asia/Jakarta):
+"Anda piket hari ini (Sabtu).", atau "Anda tidak piket hari ini.
+Jadwal piket Anda: Senin.", atau bila belum terjadwal sama sekali
+"Anda belum terjadwal piket — hubungi admin bila ini keliru."
+Admin hanya melihat kalimat status piket bila ia memang punya
+jadwal piket; murid/ortu tetap disapa "Halo, <nama>".
+
+Jenis kelamin berasal dari GezyLogin pusat lewat **Sinkronisasi**
+(pusat menang termasuk dikosongkan) — sesudah deploy 1.8.0 jalankan
+Sinkronisasi sekali supaya L/P guru terisi; sebelum itu sapaan
+tampil tanpa sebutan (tidak ditebak dari nama). Pengguna lokal bisa
+diisi lewat impor CSV `seed:pengguna` kolom kelima `jenis_kelamin`
+L/P.
 
 ## Absensi harian per kelas (1.4.0)
 

@@ -1,0 +1,17 @@
+-- GezyPiket 009 — jenis kelamin pengguna untuk sapaan Beranda (1.8.0).
+--
+-- Permintaan Pak Gun 12 Des 2026: Beranda guru menyapa
+-- "Selamat pagi, Bpk./Ibu <nama> — Anda piket/tidak piket hari ini",
+-- sebutan Bpk./Ibu otomatis dari L/P. Sebelumnya jenis_kelamin hanya
+-- ada di tabel murid; guru/admin/ortu tidak punya.
+--
+-- - users.jenis_kelamin ENUM('L','P') NULL untuk SEMUA peran.
+--   NULL = belum diketahui: sapaan tampil tanpa sebutan, tidak
+--   pernah ditebak dari nama.
+-- - Sumbernya GezyLogin pusat: profil Directory API sudah
+--   mengekspos jenis_kelamin; Sinkronisasi menyalinnya mengikuti
+--   pusat (termasuk dikosongkan). Impor pengguna CSV lokal juga
+--   menerima kolom jenis_kelamin L/P.
+--
+-- Idempotent: migrasi dijalankan ulang setiap `bun run migrate`.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS jenis_kelamin ENUM('L','P') NULL;

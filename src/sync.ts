@@ -35,6 +35,11 @@
 // murid, dan ortu — pusat menang termasuk dikosongkan. Field phone
 // yang TIDAK ADA sama sekali (GezyLogin lama / fallback tanpa phone)
 // tidak mengosongkan nomor lokal; hanya null eksplisit yang menang.
+//
+// Jenis kelamin (1.8.0): profil Directory mengekspos jenis_kelamin
+// L/P/null; disalin ke users.jenis_kelamin (migrasi 009) untuk sapaan
+// Beranda Bpk./Ibu, pola sama dengan phone — pusat menang termasuk
+// dikosongkan, field tidak ada sama sekali tidak mengosongkan lokal.
 
 import { randomBytes } from 'node:crypto';
 import { q, q1, type Row } from './db';
@@ -290,7 +295,7 @@ export interface DirectoryProfile {
   phone?: string | null;
   jenis_kelamin?: string | null;
   identities?: { type: string; value: string }[];
-  parents?: { sub: string; name: string; username: string; relation: string | null; phone?: string | null }[];
+  parents?: { sub: string; name: string; username: string; relation: string | null; phone?: string | null; jenis_kelamin?: string | null }[];
   children?: { sub: string; name: string; username: string; relation: string | null; phone?: string | null }[];
 }
 
@@ -308,6 +313,23 @@ export function phoneDariPusat(
   }
   const v = String(profile.phone ?? '').trim().slice(0, 32);
   return v || null;
+}
+
+/**
+ * Jenis kelamin yang berlaku sesudah sync: nilai pusat ('L'/'P',
+ * selain itu null = dikosongkan di pusat) BILA field-nya ada di
+ * profil; bila field tidak ada sama sekali (GezyLogin lama /
+ * fallback daftar tanpa jenis_kelamin), nilai lokal dipertahankan.
+ */
+export function jenisKelaminDariPusat(
+  profile: DirectoryProfile,
+  jkLokal: string | null | undefined,
+): 'L' | 'P' | null {
+  if (!Object.prototype.hasOwnProperty.call(profile, 'jenis_kelamin')) {
+    return jkLokal === 'L' || jkLokal === 'P' ? jkLokal : null;
+  }
+  const v = String(profile.jenis_kelamin ?? '').trim().toUpperCase();
+  return v === 'L' || v === 'P' ? v : null;
 }
 
 export type EntityCounts = { dibuat: number; diperbarui: number; dilewati: number; gagal: number };
@@ -430,13 +452,14 @@ async function upsertUser(
     }
     const id = await insertRow(
       ctx,
-      'INSERT INTO users (username, password_hash, nama, peran, aktif, harus_ganti_sandi, gezylogin_sub, phone) VALUES (?, ?, ?, ?, 1, 0, ?, ?)',
-      [profile.username, ctx.write ? await hashSandiAcak(ctx) : 'simulasi', profile.name, peranTarget, sub, phoneDariPusat(profile, null)],
+      'INSERT INTO users (username, password_hash, nama, peran, aktif, harus_ganti_sandi, gezylogin_sub, phone, jenis_kelamin) VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?)',
+      [profile.username, ctx.write ? await hashSandiAcak(ctx) : 'simulasi', profile.name, peranTarget, sub, phoneDariPusat(profile, null), jenisKelaminDariPusat(profile, null)],
     );
     row = {
       id, username: profile.username, nama: profile.name, peran: peranTarget,
       aktif: 1, harus_ganti_sandi: 0, gezylogin_sub: sub,
       phone: phoneDariPusat(profile, null),
+      jenis_kelamin: jenisKelaminDariPusat(profile, null),
     };
     ctx.users.push(row);
     ctx.matchedUserIds.add(id);
@@ -461,20 +484,22 @@ async function upsertUser(
     }
   }
   const phoneBaru = phoneDariPusat(profile, row.phone);
+  const jkBaru = jenisKelaminDariPusat(profile, row.jenis_kelamin);
   const berubah =
     row.nama !== profile.name ||
     row.aktif !== aktifBaru ||
     row.gezylogin_sub !== sub ||
     row.username !== usernameBaru ||
-    (row.phone ?? null) !== phoneBaru;
+    (row.phone ?? null) !== phoneBaru ||
+    (row.jenis_kelamin ?? null) !== jkBaru;
   if (!berubah) {
     bump(ctx.counts, grup, 'dilewati');
     return row;
   }
   await updateRow(
     ctx,
-    'UPDATE users SET nama = ?, aktif = ?, gezylogin_sub = ?, username = ?, phone = ? WHERE id = ?',
-    [profile.name, aktifBaru, sub, usernameBaru, phoneBaru, row.id],
+    'UPDATE users SET nama = ?, aktif = ?, gezylogin_sub = ?, username = ?, phone = ?, jenis_kelamin = ? WHERE id = ?',
+    [profile.name, aktifBaru, sub, usernameBaru, phoneBaru, jkBaru, row.id],
   );
   const wasAktif = row.aktif;
   row.nama = profile.name;
@@ -482,6 +507,7 @@ async function upsertUser(
   row.gezylogin_sub = sub;
   row.username = usernameBaru;
   row.phone = phoneBaru;
+  row.jenis_kelamin = jkBaru;
   if (wasAktif && !aktifBaru) await revokeSessions(ctx, row.id);
   bump(ctx.counts, grup, 'diperbarui');
   return row;
@@ -751,6 +777,7 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
           ortuFallback.set(String(parent.sub), {
             sub: String(parent.sub), name: parent.name, username: parent.username, roles: ['ortu'],
             ...('phone' in parent ? { phone: parent.phone ?? null } : {}),
+            ...('jenis_kelamin' in parent ? { jenis_kelamin: parent.jenis_kelamin ?? null } : {}),
           });
         }
         relasiPusat.push({
@@ -929,9 +956,7 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
           continue;
         }
         const aktifPusat = profile.status !== 'nonaktif' ? 1 : 0;
-        const jk = profile.jenis_kelamin === 'L' || profile.jenis_kelamin === 'P'
-          ? profile.jenis_kelamin
-          : (existing?.jenis_kelamin ?? null);
+        const jk = jenisKelaminDariPusat(profile, existing?.jenis_kelamin);
         let muridRow = existing;
         let muridDibuat = false;
         let muridBerubah = false;
@@ -1001,13 +1026,14 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
         if (!userRow) {
           const id = await insertRow(
             ctx,
-            'INSERT INTO users (username, password_hash, nama, peran, aktif, harus_ganti_sandi, gezylogin_sub, phone) VALUES (?, ?, ?, \'MURID\', ?, 0, ?, ?)',
-            [profile.username, ctx.write ? await hashSandiAcak(ctx) : 'simulasi', profile.name, aktifPusat, sub, phoneDariPusat(profile, null)],
+            'INSERT INTO users (username, password_hash, nama, peran, aktif, harus_ganti_sandi, gezylogin_sub, phone, jenis_kelamin) VALUES (?, ?, ?, \'MURID\', ?, 0, ?, ?, ?)',
+            [profile.username, ctx.write ? await hashSandiAcak(ctx) : 'simulasi', profile.name, aktifPusat, sub, phoneDariPusat(profile, null), jenisKelaminDariPusat(profile, null)],
           );
           userRow = {
             id, username: profile.username, nama: profile.name, peran: 'MURID',
             aktif: aktifPusat, harus_ganti_sandi: 0, gezylogin_sub: sub,
             phone: phoneDariPusat(profile, null),
+            jenis_kelamin: jenisKelaminDariPusat(profile, null),
           };
           ctx.users.push(userRow);
           userBerubah = true;
@@ -1023,22 +1049,24 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
             });
           }
           const phoneBaru = phoneDariPusat(profile, userRow.phone);
+          const jkBaru = jenisKelaminDariPusat(profile, userRow.jenis_kelamin);
           userBerubah =
             userRow.nama !== profile.name ||
             userRow.aktif !== aktifPusat ||
             userRow.gezylogin_sub !== sub ||
             userRow.username !== usernameBaru ||
-            (userRow.phone ?? null) !== phoneBaru;
+            (userRow.phone ?? null) !== phoneBaru ||
+            (userRow.jenis_kelamin ?? null) !== jkBaru;
           if (userBerubah) {
             await updateRow(
               ctx,
-              'UPDATE users SET nama = ?, aktif = ?, gezylogin_sub = ?, username = ?, phone = ? WHERE id = ?',
-              [profile.name, aktifPusat, sub, usernameBaru, phoneBaru, userRow.id],
+              'UPDATE users SET nama = ?, aktif = ?, gezylogin_sub = ?, username = ?, phone = ?, jenis_kelamin = ? WHERE id = ?',
+              [profile.name, aktifPusat, sub, usernameBaru, phoneBaru, jkBaru, userRow.id],
             );
             const wasAktif = userRow.aktif;
             Object.assign(userRow, {
               nama: profile.name, aktif: aktifPusat, gezylogin_sub: sub,
-              username: usernameBaru, phone: phoneBaru,
+              username: usernameBaru, phone: phoneBaru, jenis_kelamin: jkBaru,
             });
             if (wasAktif && !aktifPusat) await revokeSessions(ctx, userRow.id);
           }

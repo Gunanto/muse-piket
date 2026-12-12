@@ -37,7 +37,7 @@ for (const f of readdirSync(migDir).filter((x) => x.endsWith('.sql')).sort()) {
 for (const f of readdirSync(migDir).filter((x) => x.endsWith('.sql')).sort()) {
   await conn.query(readFileSync(`${migDir}/${f}`, 'utf8'));
 }
-check('migrasi 001-008 jalan dua kali (idempotent)', true);
+check('migrasi 001-009 jalan dua kali (idempotent)', true);
 
 const { hashPassword, sha256 } = await import('../src/auth');
 const hash = await hashPassword('sandi-uji-123');
@@ -194,6 +194,10 @@ check('murid baru + akun MURID dibuat', !!murid2 && !!murid2.user_id);
 const ortu = await satu("SELECT * FROM users WHERE peran = 'ORTU'");
 const relasi = await satu('SELECT * FROM ortu_murid WHERE ortu_user_id = ? AND murid_id = ?', [ortu?.id, murid1.id]);
 check('ortu + relasi Ibu dibuat', !!ortu && relasi?.hubungan === 'Ibu');
+check('jenis_kelamin pusat tersimpan: guru L, murid L/P, ortu tanpa field null',
+  guru.jenis_kelamin === 'L' && murid1User.jenis_kelamin === 'L' &&
+  (await satu('SELECT jenis_kelamin FROM users WHERE id = ?', [murid2.user_id])).jenis_kelamin === 'P' &&
+  ortu.jenis_kelamin === null);
 check('phone pusat tersimpan: guru, murid, ortu; murid tanpa nomor null',
   guru.phone === '081200010101' && murid1User.phone === '081200020201' &&
   ortu.phone === '081200030301' &&
@@ -214,6 +218,23 @@ const totalDiperbarui = Object.values(ulang.counts).reduce((a, c) => a + c.diper
 check('sync ulang idempoten: dibuat=0 diperbarui=0',
   ulang.status === 'selesai' && totalDibuat === 0 && totalDiperbarui === 0,
   JSON.stringify(ulang.counts));
+
+// ---------- 4b) Jenis kelamin mengikuti pusat (1.8.0) ----------
+// Pusat mengosongkan guru, mengisi ortu: keduanya harus mengikuti.
+profiles['101'].jenis_kelamin = null;
+profiles['301'].jenis_kelamin = 'P';
+const jkSync = await runSync({ mode: 'terapkan', triggeredBy, fetchFn: mockFetch as any });
+check('jenis_kelamin dikosongkan/diisi pusat diikuti lokal',
+  jkSync.status === 'selesai' &&
+  (await satu('SELECT jenis_kelamin FROM users WHERE id = ?', [guruId])).jenis_kelamin === null &&
+  (await satu("SELECT jenis_kelamin FROM users WHERE peran = 'ORTU'")).jenis_kelamin === 'P');
+// Field hilang sama sekali (GezyLogin lama): lokal tidak dikosongkan.
+await conn.query("UPDATE users SET jenis_kelamin = 'L' WHERE id = ?", [guruId]);
+delete profiles['101'].jenis_kelamin;
+const jkLama = await runSync({ mode: 'terapkan', triggeredBy, fetchFn: mockFetch as any });
+check('field jenis_kelamin tidak ada: nilai lokal dipertahankan',
+  jkLama.status === 'selesai' &&
+  (await satu('SELECT jenis_kelamin FROM users WHERE id = ?', [guruId])).jenis_kelamin === 'L');
 
 // ---------- 5) Halaman + riwayat ----------
 const page = await app.handle(new Request('http://localhost/admin/sinkronisasi', {

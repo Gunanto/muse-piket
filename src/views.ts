@@ -4,7 +4,7 @@ import { esc, type Row } from './db';
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.7.2';
+export const APP_VERSION = '1.8.0';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -279,7 +279,15 @@ export function dashboardPage(user: Row, data: any): string {
   Kirim WA per murid ke orang tua/murid dengan teks siap kirim.</p>
   <a class="btn" href="/perlu-dihubungi">Buka Perlu Dihubungi</a></div>`
     : '';
-  return `<div class="card"><h1>Halo, ${esc(user.nama)}</h1><p class="muted">${kartu[user.peran] || ''}</p></div>
+  // Sapaan + status piket (1.8.0): guru selalu, admin hanya bila
+  // terjadwal piket; murid/ortu tetap "Halo, <nama>".
+  const sapaan = data.sapaan as
+    | { judul: string; statusPiket: string | null; piketHariIni: boolean }
+    | undefined;
+  const kartuSapaan = sapaan
+    ? `<div class="card"><h1>${esc(sapaan.judul)}</h1>${sapaan.statusPiket ? `<p><span class="pill ${sapaan.piketHariIni ? 'ok' : ''}">${esc(sapaan.statusPiket)}</span></p>` : ''}<p class="muted">${kartu[user.peran] || ''}</p></div>`
+    : `<div class="card"><h1>Halo, ${esc(user.nama)}</h1><p class="muted">${kartu[user.peran] || ''}</p></div>`;
+  return `${kartuSapaan}
   ${data.piketHariIni ? `<div class="card"><h2>${data.piketCadangan ? 'Anda piket cadangan hari ini (admin)' : 'Anda piket hari ini'}</h2><p>Buka <a href="/absensi">Absensi Siswa</a> untuk absensi manual halaman kelas (tandai H/S/I/A, bawaan H) dan daftar Belum Absen.</p></div>` : ''}
   ${perluDihubungi}
   ${data.belumAbsen !== undefined ? `<div class="card"><h2>Belum absen hari ini</h2><p class="big">${data.belumAbsen}</p><p class="muted">murid aktif belum berstatus akhir hari ini (bukan Alpa). Status akhir diputuskan guru piket bertugas.</p><a class="btn" href="/absensi?filter=belum">Buka Absensi Siswa</a></div>` : ''}
