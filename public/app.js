@@ -1,6 +1,10 @@
-// muse-piket — logika halaman Scan: kamera QR + antrean luring (IndexedDB).
-// Setiap scan disimpan dulu di antrean, baru dikirim; kirim ulang idempoten via clientScanId.
-let sesiId = null;
+// GezyPiket — logika halaman Scan: kamera QR + antrean luring (IndexedDB).
+// Absensi harian per kelas (1.4.0): tidak memilih jadwal/kelas —
+// kartu murid dikenali server, sesi harian kelasnya dibuka otomatis.
+// Setiap scan disimpan dulu di antrean bila luring, baru dikirim;
+// kirim ulang idempoten via clientScanId. Antrean lama yang masih
+// membawa sesiId/jadwalId tetap dikirim apa adanya; server
+// mengabaikan kedua field itu.
 let qrScanner = null;
 let mengirim = false;
 
@@ -80,18 +84,18 @@ async function kirimScan(item, dariAntrean) {
       bunyi(false);
       return false;
     }
+    const kelasTeks = data.kelas ? ' · ' + data.kelas : '';
     if (data.hasil === 'HADIR' || data.hasil === 'TERLAMBAT') {
-      flash(data.nama + ' — ' + (data.hasil === 'TERLAMBAT' ? 'Terlambat ' : 'Hadir ') + (data.jamHadir || ''), data.hasil === 'TERLAMBAT' ? 'flash-warn' : 'flash-ok');
+      flash(data.nama + kelasTeks + ' — ' + (data.hasil === 'TERLAMBAT' ? 'Terlambat ' : 'Hadir ') + (data.jamHadir || ''), data.hasil === 'TERLAMBAT' ? 'flash-warn' : 'flash-ok');
       bunyi(true);
     } else if (data.hasil === 'SUDAH_TERCATAT') {
-      flash(data.nama + ' — sudah tercatat', 'flash-warn');
+      flash(data.nama + kelasTeks + ' — sudah tercatat', 'flash-warn');
       bunyi('sudah');
     } else {
-      flash((data.nama ? data.nama + ' — ' : '') + data.hasil, 'flash-bad');
+      flash((data.nama ? data.nama + kelasTeks + ' — ' : '') + data.hasil, 'flash-bad');
       bunyi(false);
     }
-    $('hitung').textContent = (data.sudah ?? '?') + ' / ' + (data.total ?? '?');
-    muatBelum();
+    muatRingkasan();
     return true;
   } catch (e) {
     // Sinyal buruk: simpan ke antrean, kirim lagi nanti.
@@ -119,22 +123,23 @@ async function prosesAntrean() {
 }
 
 async function scanToken(token) {
-  if (!sesiId || !token) return;
-  const item = { sesiId, token: token.trim(), clientScanId: uuid(), scannedAt: new Date().toISOString() };
+  if (!token || !token.trim()) return;
+  const item = { token: token.trim(), clientScanId: uuid(), scannedAt: new Date().toISOString() };
   const ok = await kirimScan(item, false);
   if (!ok && navigator.onLine === false) await perbaruiLabelAntrean();
 }
 
-async function muatBelum() {
-  if (!sesiId) return;
+async function muatRingkasan() {
   try {
-    const r = await fetch('/api/sesi/' + sesiId + '/kehadiran');
+    const r = await fetch('/api/absensi/ringkasan');
     const data = await r.json();
     if (!data.ok) return;
-    const belum = data.kehadiran.filter((k) => k.status === 'BELUM_ABSEN');
-    const sudah = data.kehadiran.length - belum.length;
-    $('hitung').textContent = sudah + ' / ' + data.kehadiran.length;
-    $('daftarBelum').textContent = belum.length ? belum.map((k) => k.nama).join(', ') : 'Semua sudah tercatat.';
+    const t = data.total;
+    $('hitung').textContent = (t.hadir + t.terlambat) + ' / ' + t.total;
+    const belum = data.perKelas.filter((k) => k.belum > 0);
+    $('daftarBelum').innerHTML = belum.length
+      ? belum.map((k) => k.kelas + ': ' + k.belum + ' belum').join(' · ')
+      : 'Semua murid aktif sudah berstatus akhir hari ini.';
   } catch (e) { /* abaikan */ }
 }
 
@@ -142,19 +147,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnMulai = $('btnMulai');
   if (!btnMulai) return;
   btnMulai.addEventListener('click', async () => {
-    const jadwalId = Number($('jadwal').value);
-    const tanggal = $('tanggal').value;
-    if (!jadwalId) { alert('Tidak ada jadwal hari ini'); return; }
-    const r = await fetch('/api/sesi', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jadwalId, tanggal }),
-    });
-    const data = await r.json();
-    if (!data.ok) { alert(data.error || 'Gagal membuka sesi'); return; }
-    sesiId = data.sesiId;
     $('areaScan').style.display = 'block';
     btnMulai.disabled = true;
-    await muatBelum();
+    await muatRingkasan();
     await prosesAntrean();
     // Kamera
     try {
@@ -188,10 +183,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.key === 'Enter') { e.preventDefault(); $('btnToken').click(); }
   });
   $('btnSelesai').addEventListener('click', async () => {
-    if (!sesiId) return;
     await prosesAntrean();
-    await fetch('/api/sesi/' + sesiId + '/selesai', { method: 'POST' });
-    alert('Sesi selesai. Murid yang belum terpindai tetap Belum absen — selesaikan lewat guru piket di halaman Absensi Siswa.');
+    alert('Scan selesai. Murid yang belum terpindai tetap Belum absen — status akhirnya diputuskan guru piket di halaman Absensi Siswa.');
     location.href = '/absensi';
   });
   window.addEventListener('online', prosesAntrean);

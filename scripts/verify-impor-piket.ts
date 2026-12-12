@@ -1,5 +1,6 @@
-// E2E impor CSV jadwal pelajaran + jadwal piket + sub-menu Admin (1.3.0).
-// Jalankan: DB_NAME=muse_piket_impor_test bun run scripts/verify-impor-jadwal.ts
+// E2E impor CSV jadwal piket + sub-menu Admin 6 kartu (1.4.0).
+// Jadwal pelajaran sudah dicabut dari GezyPiket (wilayah GezyTeach).
+// Jalankan: DB_NAME=muse_piket_impor_test bun run scripts/verify-impor-piket.ts
 // TIDAK PERNAH database produksi: nama DB wajib mengandung "_test".
 import { readFileSync, readdirSync } from 'node:fs';
 import mysql from 'mysql2/promise';
@@ -17,7 +18,6 @@ function check(nama: string, ok: boolean, detail = '') {
   else { gagal++; console.log(`  GAGAL ${nama} ${detail}`); }
 }
 
-// ---------- Siapkan DB uji ----------
 const admin = await mysql.createConnection({
   host: '127.0.0.1', port: 3306, user: 'root', password: '', multipleStatements: true,
 });
@@ -30,10 +30,11 @@ const conn = await mysql.createConnection({
   database: DB_NAME, multipleStatements: true,
 });
 const migDir = new URL('../migrations', import.meta.url).pathname;
-for (const f of readdirSync(migDir).filter((x) => x.endsWith('.sql')).sort()) {
+const berkasMigrasi = readdirSync(migDir).filter((x) => x.endsWith('.sql')).sort();
+for (const f of berkasMigrasi) {
   await conn.query(readFileSync(`${migDir}/${f}`, 'utf8'));
 }
-check('migrasi 001-005 jalan', true);
+check('migrasi 001-006 jalan', berkasMigrasi.includes('006_absensi_harian.sql'));
 
 const { hashPassword, sha256 } = await import('../src/auth');
 const hash = await hashPassword('sandi-uji-123');
@@ -49,7 +50,6 @@ const guru1 = await buatUser('196805121994121001', 'Gunanto', 'GURU');
 const guru2 = await buatUser('197203152005011002', 'Budi Santoso', 'GURU');
 await buatUser('198001012006041003', 'Sari Dewi', 'GURU');
 await buatUser('198505052010012004', 'Sari Dewi', 'GURU');
-// Guru tambahan untuk uji batas 20 piket per hari.
 const guruTambahan: string[] = [];
 for (let i = 5; i <= 30; i++) {
   const nip = `19900101${String(i).padStart(4, '0')}`;
@@ -65,7 +65,6 @@ async function buatKelas(nama: string, centralId: number, waliId: number | null 
 }
 const kelas71 = await buatKelas('7-1', 11, guru1);
 await buatKelas('7.2', 12);
-await buatKelas('8.1', 21);
 async function buatSesi(userId: number, token: string) {
   await conn.query(
     'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 7 DAY))',
@@ -102,18 +101,18 @@ async function post(path: string, data: Record<string, string>, token = 'token-a
   return { status: r.status, text: await r.text(), headers: r.headers };
 }
 
-// ---------- 1) Landing + sub-menu Admin ----------
+// ---------- 1) Landing 6 kartu + sub-menu, Jadwal Pelajaran dicabut ----------
 const landing = await get('/admin');
-check('landing Admin 200 menampilkan 7 kartu sub-menu',
+check('landing Admin 200 menampilkan 6 kartu sub-menu',
   landing.status === 200 &&
-  ['Sinkronisasi', 'Tautan SSO', 'Jadwal Pelajaran', 'Jadwal Piket', 'Pengguna', 'Kelas', 'Pengaturan']
+  ['Sinkronisasi', 'Tautan SSO', 'Jadwal Piket', 'Pengguna', 'Kelas', 'Pengaturan']
     .every((label) => landing.text.includes(`Buka ${label}`)));
-check('landing Admin tidak lagi menumpuk form',
+check('landing Admin tanpa Jadwal Pelajaran dan tanpa form menumpuk',
+  !landing.text.includes('Buka Jadwal Pelajaran') &&
   !landing.text.includes('action="/admin/impor-jadwal"') &&
-  !landing.text.includes('action="/admin/jadwal"') &&
   !landing.text.includes('action="/admin/import"'));
 const subRute = [
-  '/admin/sinkronisasi', '/admin/tautan-sso', '/admin/jadwal-pelajaran',
+  '/admin/sinkronisasi', '/admin/tautan-sso',
   '/admin/jadwal-piket', '/admin/pengguna', '/admin/kelas', '/admin/pengaturan',
 ];
 let semuaSub200 = true;
@@ -123,57 +122,22 @@ for (const rute of subRute) {
   const a = await get(rute);
   if (a.status !== 200) semuaSub200 = false;
   if (!a.text.includes('class="subnav"')) semuaSubnav = false;
-  const g = await get(rute, 'token-guru-uji');
-  if (g.status !== 403) semuaSub403 = false;
+  if ((await get(rute, 'token-guru-uji')).status !== 403) semuaSub403 = false;
 }
 check('semua sub-halaman Admin 200 untuk admin', semuaSub200);
-check('semua sub-halaman Admin menampilkan sub-nav', semuaSubnav);
+check('semua sub-halaman Admin menampilkan sub-nav tanpa Jadwal Pelajaran',
+  semuaSubnav && !(await get('/admin/jadwal-piket')).text.includes('/admin/jadwal-pelajaran'));
 check('semua sub-halaman Admin 403 untuk guru', semuaSub403);
 check('landing Admin 403 untuk guru', (await get('/admin', 'token-guru-uji')).status === 403);
-const halamanKelas = await get('/admin/kelas');
-check('daftar kelas menampilkan wali kelas', halamanKelas.text.includes('Gunanto'));
+check('rute Jadwal Pelajaran lama 404',
+  (await get('/admin/jadwal-pelajaran')).status === 404 &&
+  (await get('/admin/jadwal-pelajaran/template.csv')).status === 404 &&
+  (await post('/admin/impor-jadwal', { csv: 'Senin,123' })).status === 404 &&
+  (await post('/admin/jadwal', { kelas_id: '1' })).status === 404);
+check('daftar kelas menampilkan wali kelas',
+  (await get('/admin/kelas')).text.includes('Gunanto'));
 
-// ---------- 2) Impor jadwal pelajaran ----------
-const csvJadwal = [
-  'kelas,guru,mapel,hari,jam_mulai,jam_selesai',
-  '7.1,196805121994121001,Matematika,Senin,07:00,08:20',
-  '7.2,196805121994121001,Matematika,Senin,08:20,09:40',
-  'VII-1,197203152005011002,Bahasa Indonesia,Senin,08:00,09:00',
-  '8.1,196805121994121001,IPA,Senin,08:30,09:30',
-  '9.9,196805121994121001,Matematika,Selasa,07:00,08:00',
-  '7.1,Sari Dewi,IPA,Selasa,07:00,08:00',
-].join('\n');
-const impor1 = await post('/admin/impor-jadwal', { csv: csvJadwal });
-check('impor jadwal: laporan tampil di sub-menu Jadwal Pelajaran',
-  impor1.status === 200 && impor1.text.includes('Laporan Impor Jadwal Pelajaran') &&
-  impor1.text.includes('Baris Gagal (4)'));
-check('impor jadwal: alasan bentrok kelas + guru + kelas tidak ditemukan + guru ambigu',
-  impor1.text.includes('Bentrok: kelas') && impor1.text.includes('Bentrok: guru') &&
-  impor1.text.includes('tidak ditemukan') && impor1.text.includes('ambigu'));
-check('impor jadwal: 2 jadwal tersimpan, baris gagal tidak menggagalkan baris lain',
-  (await hitung('SELECT COUNT(*) n FROM jadwal')) === 2);
-check('daftar jadwal tampil sesudah impor',
-  impor1.text.includes('Daftar jadwal (2)') && impor1.text.includes('Matematika'));
-
-const imporUlang = await post('/admin/impor-jadwal', { csv: csvJadwal });
-check('impor ulang idempoten: dibuat=0, jadwal tetap 2',
-  imporUlang.text.includes('Daftar jadwal (2)') &&
-  (await hitung('SELECT COUNT(*) n FROM jadwal')) === 2);
-
-const imporUpdate = await post('/admin/impor-jadwal', {
-  csv: '7.1,196805121994121001,Matematika,Senin,07:00,08:10',
-});
-const jadwal1 = await satu(
-  "SELECT * FROM jadwal WHERE kelas_id = ? AND mapel = 'Matematika' AND hari = 1", [kelas71],
-);
-check('impor memperbarui jam_selesai kunci yang sama',
-  imporUpdate.text.includes('Laporan Impor Jadwal Pelajaran') &&
-  String(jadwal1.jam_selesai).slice(0, 5) === '08:10' &&
-  (await hitung('SELECT COUNT(*) n FROM jadwal')) === 2);
-check('impor jadwal 403 untuk guru',
-  (await post('/admin/impor-jadwal', { csv: csvJadwal }, 'token-guru-uji')).status === 403);
-
-// ---------- 3) Impor jadwal piket ----------
+// ---------- 2) Impor jadwal piket ----------
 const csvPiket = [
   'hari,guru',
   'Senin,196805121994121001',
@@ -195,14 +159,13 @@ check('impor piket ulang idempoten: piket tetap 2',
 check('impor piket 403 untuk guru',
   (await post('/admin/impor-piket', { csv: csvPiket }, 'token-guru-uji')).status === 403);
 
-// Batas 20 guru per hari: 21 guru hari Selasa -> 20 dibuat, 1 gagal.
 const csvBatas = ['hari,guru', ...guruTambahan.slice(0, 21).map((nip) => `Selasa,${nip}`)].join('\n');
 const piketBatas = await post('/admin/impor-piket', { csv: csvBatas });
 check('batas 20 guru piket per hari ditegakkan beralasan',
   piketBatas.text.includes('batas maksimal per hari') &&
   (await hitung('SELECT COUNT(*) n FROM jadwal_piket WHERE hari = 2')) === 20);
 
-// ---------- 4) Mode ganti total piket ----------
+// ---------- 3) Mode ganti total piket ----------
 const piketGanti = await post('/admin/impor-piket', {
   csv: 'hari,guru\nRabu,196805121994121001',
   ganti_total: '1',
@@ -212,51 +175,13 @@ check('ganti total piket: lama dihapus, isi baru 1',
   (await hitung('SELECT COUNT(*) n FROM jadwal_piket')) === 1 &&
   (await hitung('SELECT COUNT(*) n FROM jadwal_piket WHERE hari = 3')) === 1);
 
-// ---------- 5) Mode ganti total jadwal mempertahankan yang bersesi ----------
-const [muridR]: any = await conn.query(
-  "INSERT INTO murid (nis, nama, kelas_id, aktif) VALUES ('9000001', 'Murid Uji', ?, 1)",
-  [kelas71],
-);
-const [sesiR]: any = await conn.query(
-  "INSERT INTO sesi_absensi (jadwal_id, tanggal, dibuka_oleh) VALUES (?, '2026-12-14', ?)",
-  [jadwal1.id, adminId],
-);
-await conn.query(
-  "INSERT INTO kehadiran (sesi_id, murid_id, status) VALUES (?, ?, 'HADIR')",
-  [Number(sesiR.insertId), Number(muridR.insertId)],
-);
-const jadwalGanti = await post('/admin/impor-jadwal', {
-  csv: 'kelas,guru,mapel,hari,jam_mulai,jam_selesai\n7.1,197203152005011002,IPA,Kamis,07:00,08:20',
-  ganti_total: '1',
-});
-check('ganti total jadwal: yang bersesi dipertahankan + dilaporkan',
-  jadwalGanti.text.includes('dipertahankan (riwayat kehadiran)') &&
-  !!(await satu('SELECT id FROM jadwal WHERE id = ?', [jadwal1.id])) &&
-  (await hitung('SELECT COUNT(*) n FROM sesi_absensi')) === 1 &&
-  (await hitung('SELECT COUNT(*) n FROM kehadiran')) === 1);
-check('ganti total jadwal: jadwal tanpa sesi terhapus, jadwal baru masuk',
-  (await hitung('SELECT COUNT(*) n FROM jadwal')) === 2 &&
-  !!(await satu("SELECT id FROM jadwal WHERE mapel = 'IPA' AND hari = 4")));
-
-// ---------- 6) Template CSV ----------
-const tplJadwal = await get('/admin/jadwal-pelajaran/template.csv');
-check('template jadwal CSV terunduh admin, 403 guru',
-  tplJadwal.status === 200 && tplJadwal.text.startsWith('kelas,guru,mapel,hari,jam_mulai,jam_selesai') &&
-  (await get('/admin/jadwal-pelajaran/template.csv', 'token-guru-uji')).status === 403);
+// ---------- 4) Template piket ----------
 const tplPiket = await get('/admin/jadwal-piket/template.csv');
 check('template piket CSV terunduh admin, 403 guru',
   tplPiket.status === 200 && tplPiket.text.startsWith('hari,guru') &&
   (await get('/admin/jadwal-piket/template.csv', 'token-guru-uji')).status === 403);
 
-// ---------- 7) Form lama tetap bekerja dari sub-menu ----------
-const formJadwal = await post('/admin/jadwal', {
-  kelas_id: String(kelas71), guru_id: String(guru2), mapel: 'PJOK',
-  hari: '5', jam_mulai: '07:00', jam_selesai: '08:20',
-});
-check('form tambah jadwal manual -> kembali ke Jadwal Pelajaran',
-  formJadwal.status === 302 &&
-  (formJadwal.headers.get('location') || '').startsWith('/admin/jadwal-pelajaran') &&
-  !!(await satu("SELECT id FROM jadwal WHERE mapel = 'PJOK'")));
+// ---------- 5) Form admin tetap bekerja ----------
 const formPiket = await post('/admin/piket', { hari: '4', guru_id: String(guru2) });
 check('form piket manual -> kembali ke Jadwal Piket',
   formPiket.status === 302 &&
@@ -275,23 +200,30 @@ const formPengguna = await post('/admin/pengguna', {
 check('form tambah pengguna -> kembali ke Pengguna',
   formPengguna.status === 302 &&
   (formPengguna.headers.get('location') || '').startsWith('/admin/pengguna'));
-const formPengaturan = await post('/admin/pengaturan', { batas_terlambat_menit: '15' });
-check('form pengaturan -> kembali ke Pengaturan',
+const formPengaturan = await post('/admin/pengaturan', {
+  jam_masuk_sekolah: '06:45', batas_terlambat_menit: '15',
+});
+check('form pengaturan jam masuk -> tersimpan + kembali ke Pengaturan',
   formPengaturan.status === 302 &&
-  (formPengaturan.headers.get('location') || '').startsWith('/admin/pengaturan'));
+  (formPengaturan.headers.get('location') || '').startsWith('/admin/pengaturan') &&
+  (await satu("SELECT nilai FROM pengaturan WHERE kunci = 'jam_masuk_sekolah'"))?.nilai === '06:45');
+const halamanPengaturan = await get('/admin/pengaturan');
+check('halaman Pengaturan menampilkan jam masuk sekolah',
+  halamanPengaturan.text.includes('Jam masuk sekolah') &&
+  halamanPengaturan.text.includes('value="06:45"'));
 const formImporMurid = await post('/admin/import', { csv: '9000002,Murid Impor,VII-9,L' });
 check('impor murid lama -> kembali ke Pengguna',
   formImporMurid.status === 302 &&
   (formImporMurid.headers.get('location') || '').startsWith('/admin/pengguna') &&
   !!(await satu("SELECT id FROM murid WHERE nis = '9000002'")));
+void kelas71;
 
-// ---------- 8) Log aktivitas ----------
-check('log aktivitas impor jadwal + piket tercatat',
-  (await hitung("SELECT COUNT(*) n FROM log_aktivitas WHERE aksi = 'impor_jadwal'")) >= 3 &&
+// ---------- 6) Log aktivitas ----------
+check('log aktivitas impor piket tercatat',
   (await hitung("SELECT COUNT(*) n FROM log_aktivitas WHERE aksi = 'impor_piket'")) >= 3);
 
 await conn.end();
 const { pool } = await import('../src/db');
 await pool.end();
-console.log(`\nverify-impor-jadwal: ${lolos} lolos, ${gagal} gagal`);
+console.log(`\nverify-impor-piket: ${lolos} lolos, ${gagal} gagal`);
 process.exit(gagal ? 1 : 0);

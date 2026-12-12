@@ -1,10 +1,29 @@
 # GezyPiket
 
-Aplikasi absensi murid SMPN 1 Punggur.
+Aplikasi kehadiran harian murid SMPN 1 Punggur.
 
-Dua mode absensi dalam satu data:
-1. Guru scan kartu QR murid pakai HP — hasil langsung terkirim ke server.
-2. Input manual di halaman Absensi Siswa oleh guru piket — untuk koreksi Sakit/Izin/Alpa.
+**Pembagian wilayah dengan GezyTeach** (keputusan Pak Gun 12 Des 2026):
+jadwal pelajaran + absensi per jam pelajaran adalah wilayah
+**GezyTeach** — masing-masing guru mengabsensi kelasnya sesuai jam
+pelajaran, menjadi data per guru. **GezyPiket** menjawab kehadiran
+harian sekolah, urusan guru piket: scan kartu pagi hari, daftar
+Belum Absen, koreksi Sakit/Izin/Alpa, status akhir, laporan harian.
+Pertanyaan "hadir di pelajaran jam ke-3?" dijawab GezyTeach, bukan
+GezyPiket. Karena itu GezyPiket **tidak punya jadwal pelajaran**
+(sejak 1.4.0; menu/impor Jadwal Pelajaran dari 1.3.0 dicabut).
+
+Dua mode absensi harian dalam satu data:
+1. Guru scan kartu QR murid pakai HP — tanpa memilih jadwal/kelas.
+   Kartu dikenali, sesi harian kelas murid itu dibuka otomatis,
+   statusnya Hadir/Terlambat menurut jam masuk sekolah.
+2. Input manual di halaman Absensi Siswa oleh guru piket bertugas —
+   untuk koreksi Sakit/Izin/Alpa dan memutuskan status akhir
+   Belum Absen. Guru lain hanya melihat.
+
+Sesi absensi = satu kelas pada satu tanggal. Murid yang belum
+terpindai/terkoreksi tetap **Belum absen**, tidak pernah otomatis
+Alpa. Rekap GezyPiket adalah rekap kehadiran harian per murid/kelas;
+portal murid/ortu menampilkan riwayat harian (tanpa mapel).
 
 Peran: admin, guru, murid, ortu. Login username + password lokal, atau SSO GezyLogin (1.1.0).
 Responsif laptop, HP, tablet. Mode gelap/terang.
@@ -13,19 +32,21 @@ Laporan harian wali kelas sekali klik ke grup WA dan Telegram (Fase 2).
 Stack: Bun + Elysia + MariaDB. Deploy native VPS (systemd + Nginx, tanpa Docker).
 
 Rancangan lengkap: `docs/Rancangan-muse-piket-v1.7.pdf` (24 halaman).
+Catatan: rancangan itu mendahului keputusan absensi harian 1.4.0.
 
 ## Status
 
-Fase 1 — MVP: login 4 peran, portal lihat-saja murid/ortu, master murid/kelas/jadwal +
+Fase 1 — MVP: login 4 peran, portal lihat-saja murid/ortu, master murid/kelas +
 impor CSV, kartu QR, sesi, scan daring + antrean luring, halaman manual guru piket,
-status awal Belum absen (bukan Alpa), daftar Belum Absen pagi, rekap per sesi + cetak.
+status awal Belum absen (bukan Alpa), daftar Belum Absen pagi, rekap + cetak.
 
 Fase 2 (belum dibangun): izin pulang awal, rekap bulanan + ekspor Excel, laporan
 harian kirim WA/Telegram, kunci sesi, backup/restore JSON.
 Fase 3: SSO GezyLogin SELESAI di 1.1.0 (lihat bagian SSO di bawah);
 sinkronisasi data master SELESAI di 1.2.0 (lihat bagian Sinkronisasi);
-impor CSV jadwal pelajaran + jadwal piket dan sub-menu Admin SELESAI
-di 1.3.0 (lihat bagian Impor jadwal).
+sub-menu Admin + impor CSV jadwal piket SELESAI di 1.3.0;
+**absensi harian per kelas SELESAI di 1.4.0** (jadwal pelajaran
+dicabut dari GezyPiket, milik GezyTeach; lihat bagian Absensi harian).
 
 ## SSO GezyLogin (1.1.0)
 
@@ -79,8 +100,8 @@ MURID-nya, ortu + relasi ortu-murid. Pusat menang untuk data master
 itu: nama, peran, kelas, dan status aktif mengikuti pusat; pengguna
 yang dinonaktifkan pusat dinonaktifkan lokal dan sesinya dicabut.
 
-Yang aman, tidak disentuh sync: jadwal, jadwal piket, kartu QR, sesi
-absensi, kehadiran, laporan, pengaturan, dan kata sandi lokal.
+Yang aman, tidak disentuh sync: jadwal piket, kartu QR, sesi
+absensi harian, kehadiran, laporan, pengaturan, dan kata sandi lokal.
 Murid yang hilang dari pusat dinonaktifkan, tidak dihapus — riwayat
 kehadiran dan kartu QR tetap utuh. Admin lokal murni (tidak ada di
 pusat) tidak dinonaktifkan. Akun baru dari sync kata sandi lokalnya
@@ -109,36 +130,64 @@ status belum dikonfigurasi beserta petunjuk di atas. Seed GezyLogin
 tidak menimpa `client_type`/`client_secret` klien, jadi konfigurasi
 confidential aman dari `bun seed.ts` berikutnya.
 
-## Menu Admin + impor jadwal (1.3.0)
+## Absensi harian per kelas (1.4.0)
+
+Sesi absensi adalah **satu kelas pada satu tanggal**
+(`sesi_absensi.kelas_id` + `tanggal`, unik untuk sesi harian;
+migrasi 006). Tabel `jadwal` lama dan sesi berbasis jadwal
+(`jadwal_id` terisi) dipertahankan sebagai legacy dan tetap terbaca
+di riwayat/rekap; data tidak dihapus.
+
+Cara kerja:
+
+- **Scan** (menu Scan, semua guru + admin boleh memindai): arahkan
+  kamera ke kartu murid. Tidak memilih jadwal/kelas — kartu dikenali,
+  kelas murid diketahui, sesi harian hari itu dibuka otomatis, dan
+  baris Belum Absen dibuat untuk murid aktif kelas itu. Murid yang
+  baru masuk kelas sesudah sesi dibuka ikut muncul. Tanpa sinyal,
+  scan masuk antrean luring (IndexedDB) dan terkirim otomatis;
+  waktu scan aslinya (`scannedAt`) yang dipakai, jadi scan pagi yang
+  baru terkirim siang tidak berubah jadi Terlambat. Antrean lama
+  yang membawa `sesiId`/`jadwalId` diterima dan diabaikan server.
+- **Terlambat**: scan lewat **jam masuk sekolah** (Admin →
+  Pengaturan, bawaan 07:00) + **batas terlambat** menit (bawaan 10)
+  tercatat Terlambat; tepat pada batas masih Hadir. Pengaturan
+  dipotret saat sesi dibuka, jadi perubahan pengaturan berlaku untuk
+  sesi yang dibuka sesudahnya.
+- **Absensi Siswa**: pilih kelas + tanggal (+ filter Semua / Belum
+  absen saja / Sudah tercatat). Di atasnya ringkasan Belum Absen
+  semua kelas hari itu. Koreksi manual Sakit/Izin/Alpa/Hadir dan
+  status akhir Belum Absen hanya oleh **guru piket bertugas tanggal
+  itu** (admin cadangan); guru lain lihat saja.
+- **Beranda**: Belum absen hari ini dihitung dari semua murid aktif
+  yang belum berstatus akhir (termasuk kelas yang sesinya belum
+  dibuka), ringkasan Hadir/Terlambat/Sakit/Izin/Alpa sekolah, status
+  piket Anda, dan ringkasan kelas yang Anda walikan.
+- **Rekap**: per kelas + rentang tanggal, hitungan
+  Hadir/Terlambat/Sakit/Izin/Alpa/Belum per murid, unduh CSV, cetak.
+  Portal murid/ortu: riwayat kehadiran harian bulan berjalan.
+
+## Menu Admin + impor jadwal piket
 
 Tugas admin dipecah jadi sub-menu. `/admin` adalah landing berisi
-kartu tautan; sub-nav tampil di semua halaman admin:
+6 kartu tautan; sub-nav tampil di semua halaman admin:
 
 1. **Sinkronisasi** (`/admin/sinkronisasi`) — data master GezyLogin.
 2. **Tautan SSO** (`/admin/tautan-sso`) — antrean tautan login.
-3. **Jadwal Pelajaran** (`/admin/jadwal-pelajaran`) — tambah manual,
-   impor CSV, daftar jadwal.
-4. **Jadwal Piket** (`/admin/jadwal-piket`) — form piket, impor CSV,
+3. **Jadwal Piket** (`/admin/jadwal-piket`) — form piket, impor CSV,
    tabel piket.
-5. **Pengguna** (`/admin/pengguna`) — tambah pengguna, daftar
+4. **Pengguna** (`/admin/pengguna`) — tambah pengguna, daftar
    pengguna, impor murid CSV.
-6. **Kelas** (`/admin/kelas`) — tambah kelas, daftar kelas + wali.
-7. **Pengaturan** (`/admin/pengaturan`) — batas terlambat.
+5. **Kelas** (`/admin/kelas`) — tambah kelas, daftar kelas + wali.
+6. **Pengaturan** (`/admin/pengaturan`) — jam masuk sekolah +
+   batas terlambat.
 
-Jadwal pelajaran dan jadwal piket adalah data operasional lokal —
-tidak ada di GezyLogin pusat, jadi tidak ikut sinkronisasi. Keduanya
-diisi lewat impor CSV (tempel di textarea sub-menu terkait, atau
-unduh template CSV-nya). Laporan impor menampilkan hitungan
-dibuat/diperbarui/dilewati/gagal + tabel **Baris Gagal** beserta
-alasannya; baris yang gagal tidak menggagalkan baris lain.
-
-Format jadwal pelajaran, satu baris per jadwal:
-
-```csv
-kelas,guru,mapel,hari,jam_mulai,jam_selesai
-7.1,196805121994121001,Matematika,Senin,07:00,08:20
-VII-2,196805121994121001,Matematika,Selasa,07.00,08.20
-```
+Jadwal piket adalah data operasional lokal — tidak ada di GezyLogin
+pusat, jadi tidak ikut sinkronisasi. Diisi lewat impor CSV (tempel
+di textarea sub-menu Jadwal Piket, atau unduh template CSV-nya).
+Laporan impor menampilkan hitungan dibuat/diperbarui/dilewati/gagal
++ tabel **Baris Gagal** beserta alasannya; baris yang gagal tidak
+menggagalkan baris lain.
 
 Format jadwal piket, satu baris per guru piket:
 
@@ -151,32 +200,18 @@ Selasa,198001012006041003
 
 Aturan format: baris header opsional (urutan kolom mengikuti header
 bila ada); pemisah koma, titik koma (CSV Excel Indonesia), atau tab
-(tempel dari Excel); kelas boleh `7.1`/`7-1`/`VII-1`; guru ditulis
-NIP (nama persis hanya bila unik, hanya peran guru aktif); hari nama
-Senin..Minggu atau angka 1..7 (piket hanya Senin..Sabtu); jam
-`HH:MM` atau `HH.MM`, jam selesai harus sesudah jam mulai.
+(tempel dari Excel); guru ditulis NIP (nama persis hanya bila unik,
+hanya peran guru aktif); hari nama Senin..Sabtu atau angka 1..6.
 
 Aturan isi:
 
-- Kelas dan guru harus sudah ada (dari Sinkronisasi). Impor tidak
-  membuat kelas/guru baru diam-diam; yang tidak ditemukan atau
-  ambigu menjadi baris gagal beralasan.
-- Jadwal idempoten dengan kunci (kelas, guru, mapel, hari,
-  jam_mulai): sama persis dilewati, jam selesai beda diperbarui.
-  Impor ulang berkas yang sama aman.
-- Bentrok — kelas yang sama dua mapel bersamaan, atau guru yang
-  sama dua kelas bersamaan — menjadi baris gagal beralasan bentrok.
-- Piket: satu guru satu hari per minggu, maksimal 20 guru per hari.
-- Checkbox **Hapus jadwal lama dulu** (ganti total, mis. pergantian
-  semester), terpisah untuk jadwal pelajaran dan piket, dengan
-  konfirmasi. Jadwal pelajaran yang sudah punya sesi absensi tidak
-  dihapus (riwayat kehadiran dipertahankan, jumlahnya dilaporkan);
-  jadwal piket lama dihapus semua. Tanpa checkbox, impor hanya
-  menambah/memperbarui.
-
-Sesudah jadwal terisi, sesi absensi terbuka per jadwal: guru membuka
-menu Scan/Absensi Siswa, memilih jadwal hari itu, dan baris
-Belum absen dibuat untuk semua murid kelas.
+- Guru harus sudah ada (dari Sinkronisasi). Yang tidak ditemukan
+  atau ambigu menjadi baris gagal beralasan.
+- Satu guru satu hari piket per minggu, maksimal 20 guru per hari.
+- Yang sudah ada persis dilewati; impor ulang berkas yang sama aman.
+- Checkbox **Hapus jadwal piket lama dulu** (ganti total, mis.
+  pergantian semester), dengan konfirmasi. Tanpa checkbox, impor
+  hanya menambah.
 
 ## Menjalankan lokal
 
@@ -188,9 +223,12 @@ bun run seed           # admin/admin123 (wajib ganti sandi saat login pertama)
 bun run src/index.ts   # jalan di http://127.0.0.1:3106
 ```
 
-Data uji (fiktif): `bun run seed:test` — kelas VII-6 berisi 5 murid uji, jadwal
-Matematika Rabu 09.30–10.50, akun guru-uji/guru123, piket-uji/piket123,
-murid 9000001/9000001, ortu-uji/ortu123.
+Data uji (fiktif): `bun run seed:test` — kelas VII-6 berisi 5 murid uji
+(guru-uji wali kelasnya, piket-uji piket hari ini), akun
+guru-uji/guru123, piket-uji/piket123, murid 9000001/9000001,
+ortu-uji/ortu123. Kartu QR murid uji diterbitkan seeder (token mentah
+tidak dicetak); untuk mencoba scan, terbitkan ulang kartu dari menu
+Kartu QR lalu cetak.
 
 Seeder kelas Genap 2026/2027 (24 kelas 7-1 s.d. 9-8):
 `bun run migrate` lalu `bun run seed:kelas`.

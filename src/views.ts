@@ -4,7 +4,7 @@ import { esc, type Row } from './db';
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.3.0';
+export const APP_VERSION = '1.4.0';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -130,7 +130,7 @@ function kunciAktif(title: string): string {
   if (title === 'Rekap') return 'rekap';
   if (title === 'Kartu QR' || title === 'Kartu diterbitkan' || title === 'Cetak Kartu') return 'kartu';
   if ([
-    'Admin', 'Sinkronisasi', 'Tautan SSO', 'Jadwal Pelajaran',
+    'Admin', 'Sinkronisasi', 'Tautan SSO',
     'Jadwal Piket', 'Pengguna', 'Kelas', 'Pengaturan',
   ].includes(title)) return 'admin';
   if (title === 'Kehadiran Saya') return 'saya';
@@ -203,12 +203,29 @@ export function loginPage(pesan = ''): string {
 export function dashboardPage(user: Row, data: any): string {
   const kartu: Record<string, string> = {
     ADMIN: 'Kelola master data, pengguna, jadwal piket, dan pengaturan di menu Admin.',
-    GURU: 'Mulai scan dari menu Scan, atau lihat rekap kelas yang Anda ampu.',
-    MURID: 'Anda hanya melihat kehadiran dan status kartu Anda sendiri.',
-    ORTU: 'Anda hanya melihat kehadiran anak yang terhubung dengan akun Anda.',
+    GURU: 'Pindai kartu murid dari menu Scan — tanpa memilih jadwal; atau lihat Absensi Siswa dan Rekap.',
+    MURID: 'Anda hanya melihat kehadiran harian dan status kartu Anda sendiri.',
+    ORTU: 'Anda hanya melihat kehadiran harian anak yang terhubung dengan akun Anda.',
   };
+  const r = data.ringkasan;
+  const ringkasan = r
+    ? `<div class="card"><h2>Kehadiran hari ini — semua kelas</h2>
+  <p><span class="pill ok">${r.hadir + r.terlambat} hadir</span>
+  <span class="pill ${r.terlambat ? 'warn' : ''}">${r.terlambat} terlambat</span>
+  <span class="pill">${r.sakit} sakit</span> <span class="pill">${r.izin} izin</span>
+  <span class="pill ${r.alpa ? 'bad' : ''}">${r.alpa} alpa</span>
+  <span class="muted">dari ${r.total} murid aktif</span></p></div>`
+    : '';
+  const kelasWali = Array.isArray(data.kelasWali) && data.kelasWali.length
+    ? `<div class="card"><h2>Kelas yang Anda walikan</h2>
+  <table><tr><th>Kelas</th><th>Belum</th><th>Hadir</th><th>S/I/A</th><th></th></tr>
+  ${data.kelasWali.map((k: any) => `<tr><td>${esc(k.kelas)}</td><td>${k.belum}</td><td>${k.hadir + k.terlambat}</td><td>${k.sakit}/${k.izin}/${k.alpa}</td><td><a href="/absensi?kelasId=${k.kelas_id}&filter=belum">Absensi</a> · <a href="/rekap?kelasId=${k.kelas_id}">Rekap</a></td></tr>`).join('')}
+  </table></div>`
+    : '';
   return `<div class="card"><h1>Halo, ${esc(user.nama)}</h1><p class="muted">${kartu[user.peran] || ''}</p></div>
-  ${data.piketHariIni ? `<div class="card"><h2>Anda piket hari ini</h2><p>Lihat <a href="/absensi">Absensi Siswa</a> untuk koreksi manual dan daftar Belum Absen.</p></div>` : ''}
-  ${data.belumAbsen !== undefined ? `<div class="card"><h2>Belum absen hari ini</h2><p class="big">${data.belumAbsen}</p><p class="muted">murid masih berstatus Belum absen (bukan Alpa). Selesaikan lewat koreksi manual guru piket.</p><a class="btn" href="/absensi">Buka Absensi Siswa</a></div>` : ''}
-  ${data.hariIni ? `<div class="card"><h2>Kehadiran hari ini</h2><p>${esc(data.hariIni)}</p></div>` : ''}`;
+  ${data.piketHariIni ? `<div class="card"><h2>${data.piketCadangan ? 'Anda piket cadangan hari ini (admin)' : 'Anda piket hari ini'}</h2><p>Lihat <a href="/absensi">Absensi Siswa</a> untuk koreksi manual dan daftar Belum Absen.</p></div>` : ''}
+  ${data.belumAbsen !== undefined ? `<div class="card"><h2>Belum absen hari ini</h2><p class="big">${data.belumAbsen}</p><p class="muted">murid aktif belum berstatus akhir hari ini (bukan Alpa). Status akhir diputuskan guru piket bertugas.</p><a class="btn" href="/absensi?filter=belum">Buka Absensi Siswa</a></div>` : ''}
+  ${ringkasan}
+  ${kelasWali}
+  ${data.hariIni ? `<div class="card"><h2>Kehadiran Anda hari ini</h2><p>${esc(data.hariIni)}</p><p class="muted">Kehadiran per jam pelajaran ada di GezyTeach.</p></div>` : ''}`;
 }

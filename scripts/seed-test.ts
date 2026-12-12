@@ -59,13 +59,10 @@ await q('INSERT IGNORE INTO ortu_murid (ortu_user_id, murid_id, hubungan) VALUES
   'Ayah',
 ]);
 
-const j = await q1('SELECT id FROM jadwal WHERE kelas_id = ? AND mapel = ?', [kelasId, 'Matematika']);
-if (!j) {
-  await q(
-    'INSERT INTO jadwal (kelas_id, guru_id, mapel, hari, jam_mulai, jam_selesai) VALUES (?, ?, ?, ?, ?, ?)',
-    [kelasId, guruId, 'Matematika', 3, '09:30:00', '10:50:00'],
-  );
-}
+// Absensi harian per kelas (1.4.0): tidak ada jadwal pelajaran di
+// GezyPiket. guru-uji jadi wali kelas VII-6 supaya ringkasan wali
+// di Beranda terlihat.
+await q('UPDATE kelas SET wali_kelas_id = ? WHERE id = ?', [guruId, kelasId]);
 // Piket diatur per hari: piket-uji bertugas pada hari-dalam-minggu hari ini.
 await q('DELETE FROM jadwal_piket WHERE guru_id = ?', [piketId]);
 await q('INSERT INTO jadwal_piket (hari, guru_id) VALUES (?, ?)', [hariIni(), piketId]);

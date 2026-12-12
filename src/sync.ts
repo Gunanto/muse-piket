@@ -17,7 +17,7 @@
 // wali tidak terlihat dari Directory API — baris lokalnya dibiarkan dan
 // dilaporkan sebagai catatan, tidak dinonaktifkan.
 //
-// Yang TIDAK PERNAH disentuh sync (data kerja): jadwal, jadwal_piket,
+// Yang TIDAK PERNAH disentuh sync (data kerja): jadwal_piket,
 // kartu_qr, sesi_absensi, kehadiran, laporan_harian, pengaturan
 // (kecuali kunci sync_periode_aktif milik sync sendiri), kata sandi
 // lokal pengguna lama. Murid yang hilang dari pusat dinonaktifkan,

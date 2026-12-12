@@ -37,7 +37,7 @@ for (const f of readdirSync(migDir).filter((x) => x.endsWith('.sql')).sort()) {
 for (const f of readdirSync(migDir).filter((x) => x.endsWith('.sql')).sort()) {
   await conn.query(readFileSync(`${migDir}/${f}`, 'utf8'));
 }
-check('migrasi 001-005 jalan dua kali (idempotent)', true);
+check('migrasi 001-006 jalan dua kali (idempotent)', true);
 
 const { hashPassword, sha256 } = await import('../src/auth');
 const hash = await hashPassword('sandi-uji-123');
