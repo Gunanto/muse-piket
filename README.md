@@ -58,7 +58,9 @@ bagian Perlu Dihubungi);
 **sapaan Beranda + status piket SELESAI di 1.8.0** (lihat bagian
 Sapaan Beranda);
 **pengalih aplikasi di header SELESAI di 1.9.0** (lihat bagian
-Pengalih aplikasi).
+Pengalih aplikasi);
+**nama sekolah pusat GezyLogin SELESAI di 1.10.0** (lihat bagian
+Nama sekolah pusat).
 
 ## SSO GezyLogin (1.1.0)
 
@@ -165,6 +167,29 @@ panel hanya menampilkan tautan **Portal GezyLogin**
 (`https://sso.pakgun.web.id/portal`) — halaman tidak rusak dan
 tidak menunggu pusat (panel dimuat malas saat pertama dibuka,
 timeout 5 detik). Tidak ada migrasi; deploy cukup pull + restart.
+
+## Nama sekolah pusat (1.10.0)
+
+Nama sekolah yang **tampil** di GezyPiket — sidebar/header, halaman
+login, dan teks WA Perlu Dihubungi — berasal dari GezyLogin pusat:
+`GET /api/directory/school` -> `{"name":"SMPN 1 Punggur"}` dengan
+token `client_credentials` scope `directory:read` (secret yang sama
+dengan sinkronisasi). Nama terakhir yang berhasil diambil disimpan
+sebagai cache persisten di tabel `pengaturan` kunci
+`nama_sekolah_pusat` (**tanpa migrasi**), disegarkan saat
+**Sinkronkan Sekarang**, dari respons pengalih aplikasi
+(`school:{name}`), dan di latar belakang saat startup/login/berkala
+6 jam (ter-throttle). Pusat mati/gagal: nama terakhir tersimpan
+tetap tampil; belum pernah berhasil: bawaan `SMPN 1 Punggur`; nama
+tampil tidak pernah kosong dan kegagalan pusat tidak menggagalkan
+login, halaman, maupun sinkronisasi data master (dicatat di catatan
+laporan sinkronisasi). Halaman **Admin → Sinkronisasi** menampilkan
+nama yang sedang tampil beserta sumbernya.
+
+Dokumen cetak resmi **tidak** mengikuti nama pusat: kop surat izin
+pulang tetap pengaturan lokal `teks_kop_cetak` + `nama_sekolah`, dan
+nama di kartu QR tetap `nama_sekolah` lokal. Deploy cukup pull +
+restart, lalu Sinkronkan Sekarang sekali supaya cache terisi.
 
 ## Sapaan Beranda + status piket (1.8.0)
 

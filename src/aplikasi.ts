@@ -17,12 +17,17 @@
 // token tidak pernah dikirim ke peramban — peramban hanya menerima
 // daftar nama+ikon+href dari endpoint lokal /api/aplikasi.
 //
+// Respons apps juga memuat school:{name} (kontrak GezyLogin
+// 1.35.0): nama itu diterapkan sebagai nama sekolah tampil +
+// cache persisten (1.10.0, src/sekolah.ts) tanpa request tambahan.
+//
 // Cache per pengguna 5 menit (keberhasilan) / 1 menit (kegagalan,
 // supaya endpoint pusat yang belum terpasang tidak dihantam tiap
 // klik), token client_credentials dipakai ulang sampai dekat
 // kedaluwarsa.
 
 import { directoryConfig, requestToken, directoryGet } from './sync';
+import { terapkanNamaSekolahPusat, type PenyimpanNamaSekolah } from './sekolah';
 
 export interface AplikasiGezy {
   clientId: string;
@@ -152,6 +157,8 @@ export interface OpsiAmbilAplikasi {
   fetchFn?: FetchFn;
   /** Jam suntikan untuk tes cache (ms epoch). */
   sekarang?: number;
+  /** Penyimpan cache nama sekolah suntikan untuk tes. */
+  penyimpanSekolah?: PenyimpanNamaSekolah;
 }
 
 /**
@@ -192,6 +199,9 @@ export async function ambilDaftarAplikasi(
       `/api/directory/users/${encodeURIComponent(sub)}/apps`,
       fetchFn,
     );
+    // Nama sekolah pusat ikut respons ini; terapkan sebagai cache
+    // tampilan (tidak pernah melempar, nama lama tetap bila kosong).
+    await terapkanNamaSekolahPusat(data, { sekarang, penyimpan: opts.penyimpanSekolah });
     const hasil: DaftarAplikasi = {
       apps: parseDaftarAplikasi(data, cfg.clientId),
       portal,

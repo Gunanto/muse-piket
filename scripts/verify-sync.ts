@@ -85,6 +85,7 @@ const profiles: Record<string, any> = {
   '202': { sub: '202', name: 'Murid Dua', username: '2026002', roles: ['murid'], status: 'aktif', phone: null, jenis_kelamin: 'P', identities: [{ type: 'NIS', value: '2026002' }], parents: [] },
   '301': { sub: '301', name: 'Ibu Satu', username: 'ibu@example.com', roles: ['ortu'], status: 'aktif', phone: '081200030301', identities: [], parents: [] },
 };
+let schoolGagal = false;
 const mockFetch = async (url: string, init?: any): Promise<Response> => {
   const u = new URL(url);
   const json = (data: any, status = 200) =>
@@ -97,6 +98,11 @@ const mockFetch = async (url: string, init?: any): Promise<Response> => {
     return json({ access_token: 'token-directory-uji', token_type: 'Bearer', expires_in: 900 });
   }
   if (init?.headers?.Authorization !== 'Bearer token-directory-uji') return json({ error: 'unauthorized' }, 401);
+  if (u.pathname === '/api/directory/school') {
+    return schoolGagal
+      ? json({ error: 'pusat mati' }, 500)
+      : json({ name: 'SMP Pusat Uji' });
+  }
   if (u.pathname === '/api/directory/periods/active') {
     return json({ period: { id: 1, academic_year: '2026/2027', semester: 'Genap', starts_on: '2027-01-01', ends_on: '2027-06-30', is_active: 1 } });
   }
@@ -158,6 +164,9 @@ check('guru ditolak 403 di halaman Sinkronisasi', pageGuru.status === 403);
 
 // ---------- 2) Simulasi tidak menulis data master ----------
 process.env.GEZYLOGIN_CLIENT_SECRET = 'secret-uji';
+await conn.query(
+  "INSERT INTO pengaturan (kunci, nilai) VALUES ('nama_sekolah', 'SEKOLAH LOKAL CETAK'), ('teks_kop_cetak', 'KOP LOKAL CETAK') ON DUPLICATE KEY UPDATE nilai = VALUES(nilai)",
+);
 const sim = await runSync({ mode: 'simulasi', triggeredBy, fetchFn: mockFetch as any });
 check('simulasi selesai', sim.status === 'selesai', JSON.stringify(sim.errors));
 check('simulasi hitungan guru diperbarui=1', sim.counts.guru.diperbarui === 1, JSON.stringify(sim.counts));
@@ -173,10 +182,21 @@ check('simulasi tidak menulis: kelas tetap 1, murid tetap 2, ortu belum ada, nam
   (await hitung("SELECT COUNT(*) n FROM users WHERE peran = 'ORTU'")) === 0 &&
   (await satu('SELECT nama FROM users WHERE id = ?', [guruId])).nama === 'Guru Nama Lama');
 
+check('simulasi melaporkan nama sekolah pusat tanpa menyimpannya',
+  sim.catatan.some((c) => c.includes('SMP Pusat Uji') && c.includes('simulasi')) &&
+  !(await satu("SELECT nilai FROM pengaturan WHERE kunci = 'nama_sekolah_pusat'")));
+
 // ---------- 3) Terapkan ----------
 const ter = await runSync({ mode: 'terapkan', triggeredBy, fetchFn: mockFetch as any });
 check('terapkan selesai tanpa baris gagal', ter.status === 'selesai' && ter.errors.length === 0,
   JSON.stringify(ter.errors));
+const cacheSekolah = await satu("SELECT nilai FROM pengaturan WHERE kunci = 'nama_sekolah_pusat'");
+check('nama sekolah pusat tersimpan sebagai cache tampilan (1.10.0)',
+  !!cacheSekolah && JSON.parse(cacheSekolah.nilai).name === 'SMP Pusat Uji' &&
+  ter.catatan.some((c) => c.includes('Nama sekolah pusat: SMP Pusat Uji')));
+check('kop cetak lokal tidak berubah oleh nama pusat',
+  (await satu("SELECT nilai FROM pengaturan WHERE kunci = 'nama_sekolah'")).nilai === 'SEKOLAH LOKAL CETAK' &&
+  (await satu("SELECT nilai FROM pengaturan WHERE kunci = 'teks_kop_cetak'")).nilai === 'KOP LOKAL CETAK');
 const kelas71 = await satu('SELECT * FROM kelas WHERE central_id = 11');
 check('kelas 7-1 dipertahankan namanya, tertaut pusat, wali terisi',
   kelas71?.nama === '7-1' && kelas71?.wali_kelas_id === guruId);
@@ -236,6 +256,15 @@ check('field jenis_kelamin tidak ada: nilai lokal dipertahankan',
   jkLama.status === 'selesai' &&
   (await satu('SELECT jenis_kelamin FROM users WHERE id = ?', [guruId])).jenis_kelamin === 'L');
 
+// ---------- 4c) Endpoint school gagal: sync tetap selesai, cache tetap ----------
+schoolGagal = true;
+const sekolahGagalSync = await runSync({ mode: 'terapkan', triggeredBy, fetchFn: mockFetch as any });
+schoolGagal = false;
+check('school gagal: sync selesai, cache nama terakhir tetap, dicatat di catatan',
+  sekolahGagalSync.status === 'selesai' && sekolahGagalSync.errors.length === 0 &&
+  sekolahGagalSync.catatan.some((c) => c.includes('Nama sekolah pusat belum bisa diambil')) &&
+  JSON.parse((await satu("SELECT nilai FROM pengaturan WHERE kunci = 'nama_sekolah_pusat'")).nilai).name === 'SMP Pusat Uji');
+
 // ---------- 5) Halaman + riwayat ----------
 const page = await app.handle(new Request('http://localhost/admin/sinkronisasi', {
   headers: { Cookie: 'sesi=token-admin-uji' },
@@ -244,6 +273,10 @@ const pageText = await page.text();
 check('halaman Sinkronisasi terkonfigurasi + laporan + riwayat tampil',
   page.status === 200 && pageText.includes('Terkonfigurasi') &&
   pageText.includes('Run terakhir') && pageText.includes('Riwayat'));
+check('nama sekolah pusat tampil di sidebar + halaman Sinkronisasi, kop lokal disebut tetap lokal',
+  pageText.includes('class="side-sekolah">SMP Pusat Uji</div>') &&
+  pageText.includes('Nama sekolah tampil saat ini: <b>SMP Pusat Uji</b>') &&
+  pageText.includes('Kop cetak resmi'));
 
 // ---------- 6) Callback SSO mengirim secret hanya bila env terisi ----------
 async function ujiCallbackSecret(adaSecret: boolean): Promise<string> {

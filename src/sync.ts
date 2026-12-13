@@ -19,8 +19,8 @@
 //
 // Yang TIDAK PERNAH disentuh sync (data kerja): jadwal_piket,
 // kartu_qr, sesi_absensi, kehadiran, laporan_harian, pengaturan
-// (kecuali kunci sync_periode_aktif milik sync sendiri), kata sandi
-// lokal pengguna lama. Murid yang hilang dari pusat dinonaktifkan,
+// (kecuali kunci sync_periode_aktif + cache nama_sekolah_pusat
+// milik sync sendiri), kata sandi lokal pengguna lama. Murid yang hilang dari pusat dinonaktifkan,
 // TIDAK dihapus — riwayat kehadiran + kartu QR tetap utuh. Admin
 // lokal murni (tidak ada di pusat) tidak dinonaktifkan/dihapus.
 //
@@ -36,6 +36,14 @@
 // yang TIDAK ADA sama sekali (GezyLogin lama / fallback tanpa phone)
 // tidak mengosongkan nomor lokal; hanya null eksplisit yang menang.
 //
+// Nama sekolah pusat (1.10.0): GET /api/directory/school diambil
+// dengan token yang sama dan disimpan sebagai cache tampilan
+// (pengaturan 'nama_sekolah_pusat', src/sekolah.ts) saat terapkan;
+// simulasi hanya melaporkan namanya tanpa menyimpan. Gagal ambil
+// TIDAK menggagalkan sinkronisasi data master — nama terakhir/
+// bawaan tetap tampil, dicatat di catatan laporan. Kop cetak resmi
+// (pengaturan lokal nama_sekolah/teks_kop_cetak) tidak disentuh.
+//
 // Jenis kelamin (1.8.0): profil Directory mengekspos jenis_kelamin
 // L/P/null; disalin ke users.jenis_kelamin (migrasi 009) untuk sapaan
 // Beranda Bpk./Ibu, pola sama dengan phone — pusat menang termasuk
@@ -45,6 +53,7 @@ import { randomBytes } from 'node:crypto';
 import { q, q1, type Row } from './db';
 import { hashPassword, logAktivitas } from './auth';
 import { ssoConfig, type PeranLokal } from './sso';
+import { parseNamaSekolahPusat, terapkanNamaSekolahPusat } from './sekolah';
 
 // ---------------------------------------------------------------------------
 // Konfigurasi
@@ -655,6 +664,27 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
 
   try {
     const token = await requestToken(cfg, fetchFn);
+
+    // Nama sekolah pusat (1.10.0): kegagalan di sini tidak boleh
+    // menggagalkan sinkronisasi data master di bawah.
+    try {
+      const dataSekolah = await directoryGet(cfg, token, '/api/directory/school', fetchFn);
+      const namaPusat = parseNamaSekolahPusat(dataSekolah);
+      if (!namaPusat) {
+        catatan.push('Nama sekolah pusat kosong/tidak dikenal dari GezyLogin; nama terakhir tersimpan (atau bawaan) tetap tampil di sidebar/header/login.');
+      } else if (write) {
+        const hasil = await terapkanNamaSekolahPusat(dataSekolah);
+        catatan.push(
+          `Nama sekolah pusat: ${namaPusat} — kini tampil di sidebar/header/login dan teks WA` +
+          (hasil.tersimpan ? ' (tersimpan sebagai cache lokal).' : ' (cache lokal gagal disimpan; nama tampil sampai aplikasi restart).') +
+          ' Kop cetak resmi tetap pengaturan lokal nama_sekolah/teks_kop_cetak.',
+        );
+      } else {
+        catatan.push(`Nama sekolah pusat: ${namaPusat} (simulasi: belum disimpan; jalankan Sinkronkan Sekarang untuk menyimpannya sebagai nama tampil).`);
+      }
+    } catch {
+      catatan.push('Nama sekolah pusat belum bisa diambil dari GezyLogin; sinkronisasi data master tetap dilanjutkan dan nama terakhir tersimpan (atau bawaan) tetap tampil.');
+    }
 
     const { period } = await directoryGet(cfg, token, '/api/directory/periods/active', fetchFn);
     if (!period) {

@@ -12,8 +12,12 @@ import {
 } from './sso';
 import {
   directoryConfig, syncConfigured, startSync, listSyncRuns, getRunningRun,
-  failStaleRuns, SYNC_GROUPS,
+  failStaleRuns, SYNC_GROUPS, requestToken, directoryGet,
 } from './sync';
+import {
+  namaSekolahTampil, muatNamaSekolahTersimpan, segarkanNamaSekolahPusat,
+  SEGAR_BERHASIL_MS,
+} from './sekolah';
 import {
   imporPiket, MAKS_PIKET_PER_HARI, TEMPLATE_PIKET_CSV, type LaporanImpor,
 } from './impor-piket';
@@ -62,6 +66,26 @@ function errJson(message: string, status = 400) {
 // jam pelajaran milik GezyTeach; di sini kehadiran harian sekolah.
 // Sesi lama berbasis jadwal (jadwal_id terisi, legacy) tetap terbaca
 // di riwayat/rekap lewat COALESCE(kelas_id, jadwal.kelas_id).
+
+// ---------- Nama sekolah pusat GezyLogin (1.10.0) ----------
+// Nama tampil (sidebar/header/login/teks WA) dari GET
+// /api/directory/school, cache persisten di pengaturan
+// 'nama_sekolah_pusat' (src/sekolah.ts, tanpa migrasi). Disegarkan
+// saat Sinkronisasi terapkan, dari respons apps, dan di latar
+// belakang saat startup/login/berkala 6 jam (ter-throttle).
+// Pusat gagal -> nama terakhir/bawaan, tidak pernah kosong dan
+// tidak pernah menggagalkan login/halaman. Kop cetak resmi tetap
+// pengaturan lokal nama_sekolah/teks_kop_cetak (kartu QR + surat
+// izin pulang di bawah tidak berubah sumbernya).
+function segarkanNamaSekolahDiLatar(): void {
+  if (!syncConfigured()) return;
+  const cfg = directoryConfig();
+  const cfgCepat = { ...cfg, fetchTimeoutMs: Math.min(cfg.fetchTimeoutMs, 5_000) };
+  void segarkanNamaSekolahPusat(async () => {
+    const token = await requestToken(cfgCepat, fetch);
+    return directoryGet(cfgCepat, token, '/api/directory/school', fetch);
+  }).catch(() => { /* segarkan tidak melempar; jaga-jaga saja */ });
+}
 
 async function pengaturanAbsensi(): Promise<{ jamMasuk: string; batas: number }> {
   const jamMasuk = parseJam(await getSetting('jam_masuk_sekolah', '07:00')) ?? '07:00';
@@ -531,6 +555,7 @@ app.post('/api/auth/login', async ({ body, cookie, request }) => {
   const token = await createSession(user.id);
   await q('UPDATE users SET terakhir_login = NOW() WHERE id = ?', [user.id]);
   await logAktivitas(user.id, 'login', 'users', user.id);
+  segarkanNamaSekolahDiLatar();
   (cookie as any).sesi.set({ value: token, httpOnly: true, path: '/', maxAge: 7 * 24 * 3600 });
   return json({ ok: true, peran: user.peran, nama: user.nama, harus_ganti_sandi: !!user.harus_ganti_sandi });
 }, { body: t.Object({ username: t.String(), password: t.String() }) });
@@ -730,6 +755,7 @@ app.get('/auth/callback', async ({ query, cookie, set }) => {
   const token = await createSession(u.id);
   await q('UPDATE users SET terakhir_login = NOW() WHERE id = ?', [u.id]);
   await logAktivitas(u.id, 'login_sso', 'users', u.id, null, { username: identitas.username });
+  segarkanNamaSekolahDiLatar();
   (cookie as any).sesi.set({ value: token, httpOnly: true, path: '/', maxAge: 7 * 24 * 3600, sameSite: 'lax' });
   set.headers.location = '/';
   set.status = 302;
@@ -1108,6 +1134,7 @@ app.post('/login', async ({ body, cookie, request, set }) => {
   }
   const token = await createSession(user.id);
   await q('UPDATE users SET terakhir_login = NOW() WHERE id = ?', [user.id]);
+  segarkanNamaSekolahDiLatar();
   (cookie as any).sesi.set({ value: token, httpOnly: true, path: '/', maxAge: 7 * 24 * 3600 });
   if (user.harus_ganti_sandi) {
     set.headers.location = '/ganti-sandi';
@@ -1507,6 +1534,8 @@ async function terbitkanKartu(u: User, muridId: number) {
   return token;
 }
 
+// Kartu QR adalah dokumen cetak: nama di kartu tetap pengaturan
+// lokal nama_sekolah, BUKAN nama pusat tampilan (1.10.0).
 function kartuHtml(namaSekolah: string, murid: Row, kelasNama: string, qr: string): string {
   return `<div class="kartu"><b>${esc(namaSekolah)}</b><br><b>${esc(murid.nama)}</b><br>NIS ${esc(murid.nis)} · Kelas ${esc(kelasNama)}<br><img src="${qr}" alt="QR ${esc(murid.nama)}"></div>`;
 }
@@ -2129,6 +2158,8 @@ app.get('/izin-pulang/:id/cetak', async ({ user, params }) => {
   }
   const r = await ambilIzin(Number(params.id));
   if (!r) return halamanPesanIzin(u, 'Izin Pulang', 'Izin tidak ditemukan.', 404);
+  // Kop cetak resmi: tetap pengaturan lokal teks_kop_cetak +
+  // nama_sekolah, tidak mengikuti nama pusat tampilan (1.10.0).
   const kop = await getSetting('teks_kop_cetak', 'SMPN 1 Punggur — Lampung Tengah');
   const namaSekolah = await getSetting('nama_sekolah', 'SMPN 1 Punggur');
   const tanggal = tanggalStr(r.tanggal);
@@ -2404,7 +2435,9 @@ app.get('/wa/hubungi', async ({ user, query, set }) => {
     jenis, tujuan: tujuan as 'ORTU' | 'MURID', namaTujuan: tujuanNama,
     namaMurid: murid.nama, kelas: murid.kelas_nama,
     tanggal: izin ? tanggalStr(izin.tanggal) : tanggal,
-    namaSekolah: await getSetting('nama_sekolah', 'SMPN 1 Punggur'),
+    // Teks WA memakai nama sekolah pusat yang tampil (1.10.0),
+    // bukan pengaturan lokal nama_sekolah milik kop cetak.
+    namaSekolah: namaSekolahTampil(),
     namaGuruPiket: u.nama,
     jamBatas, jamHadir,
     kategoriIzin: izin?.kategori, jamKeluar: izin ? String(izin.jam_keluar) : undefined,
@@ -2781,6 +2814,7 @@ app.get('/admin/sinkronisasi', async ({ user, query }) => {
   <div class="card"><h2>Data master GezyLogin → GezyPiket</h2>
   <p class="muted">Satu arah: periode aktif, kelas + wali, guru/staf, murid enrolmen aktif, dan ortu beserta relasinya ditarik dari pusat, termasuk <b>nomor HP (phone)</b> guru/murid/ortu untuk WA Perlu Dihubungi dan <b>jenis kelamin (L/P)</b> untuk sapaan Beranda Bpk./Ibu — pusat menang termasuk yang dikosongkan. Yang tidak disentuh: jadwal piket, kartu QR, sesi absensi harian, kehadiran, laporan, dan kata sandi lokal. Murid yang hilang dari pusat dinonaktifkan, tidak dihapus. Admin lokal murni tidak dinonaktifkan.</p>
   ${statusKonfig}
+  <p>Nama sekolah tampil saat ini: <b>${esc(namaSekolahTampil())}</b> <span class="muted">(dari GezyLogin pusat, disegarkan saat Sinkronkan Sekarang; pusat mati memakai nama terakhir tersimpan. Kop cetak resmi surat izin pulang + kartu QR tetap pengaturan lokal <code>nama_sekolah</code>/<code>teks_kop_cetak</code>.)</span></p>
   ${tombol}
   </div>
   ${laporanTerakhir}
@@ -3168,6 +3202,13 @@ app.get('/anak', async ({ user }) => {
 });
 
 if (import.meta.main) {
+  // Nama sekolah terakhir tersimpan dulu (halaman pertama sesudah
+  // restart langsung benar walau pusat mati), baru listen +
+  // penyegaran latar belakang + berkala 6 jam.
+  await muatNamaSekolahTersimpan();
   app.listen(PORT, () => console.log(`GezyPiket jalan di http://127.0.0.1:${PORT}`));
+  segarkanNamaSekolahDiLatar();
+  const timerSekolah = setInterval(segarkanNamaSekolahDiLatar, SEGAR_BERHASIL_MS);
+  (timerSekolah as any).unref?.();
 }
 export { app };

@@ -1,11 +1,12 @@
 import { esc, type Row } from './db';
 import { ssoConfig } from './sso';
+import { namaSekolahTampil } from './sekolah';
 
 // Aturan versioning (semver): patch untuk perbaikan, minor untuk fitur
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.9.0';
+export const APP_VERSION = '1.10.0';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -14,6 +15,8 @@ export const CSS = `
 a{color:var(--accent2)}button,input,select,textarea{font:inherit;color:var(--text)}
 .sidebar{display:flex;flex-direction:column;position:fixed;left:0;top:0;bottom:0;width:232px;background:var(--card);border-right:1px solid var(--line);z-index:20;padding:16px 12px}
 .side-logo{font-size:19px;font-weight:800;padding:4px 10px 14px;border-bottom:1px solid var(--line);margin-bottom:12px}
+.side-sekolah{font-size:12.5px;font-weight:600;color:var(--muted);margin-top:2px;line-height:1.35;overflow-wrap:anywhere}
+.top-sekolah{font-size:13px;font-weight:600;color:var(--muted)}
 .side-nav{display:flex;flex-direction:column;gap:4px;flex:1}
 .side-link{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:10px;color:var(--text);text-decoration:none;font-size:15px}
 .side-link svg{flex:none}
@@ -182,13 +185,13 @@ function kunciAktif(title: string): string {
   return '';
 }
 
-export function layout(title: string, user: Row | null, body: string, extra = ''): string {
+export function layout(title: string, user: Row | null, body: string, extra = '', namaSekolah = namaSekolahTampil()): string {
   const menu = menuUntuk(user);
   const aktif = kunciAktif(title);
   const tautan = (item: MenuItem, cls: string, denganLabel: boolean) =>
     `<a class="${cls}${item.kunci === aktif ? ' on' : ''}" href="${item.href}" aria-label="${esc(item.label)}"${item.kunci === aktif ? ' aria-current="page"' : ''}>${ikon(item.kunci)}${denganLabel ? `<span>${esc(item.label)}</span>` : ''}</a>`;
   const sidebar = user
-    ? `<aside class="sidebar"><div class="side-logo">GezyPiket</div>
+    ? `<aside class="sidebar"><div class="side-logo">GezyPiket<div class="side-sekolah">${esc(namaSekolah)}</div></div>
     <nav class="side-nav">${menu.map((m) => tautan(m, 'side-link', true)).join('')}</nav>
     <div class="side-bottom">
       <div class="side-user"><span class="avatar">${esc((user.nama || '?').trim().charAt(0).toUpperCase())}</span>
@@ -209,7 +212,7 @@ export function layout(title: string, user: Row | null, body: string, extra = ''
   // pernah merusak halaman.
   const portal = `${ssoConfig().baseUrl}/portal`;
   const topbar = user
-    ? `<header class="topbar"><div class="top-kiri"><span class="top-judul">${esc(title || 'GezyPiket')}</span><span class="top-logo">GezyPiket</span></div>
+    ? `<header class="topbar"><div class="top-kiri"><span class="top-judul">${esc(title || 'GezyPiket')}</span><span class="top-logo">GezyPiket <span class="top-sekolah">· ${esc(namaSekolah)}</span></span></div>
     <div class="top-aplikasi"><button class="top-btn" id="aplikasiBtn" onclick="toggleAplikasi(event)" aria-label="Aplikasi" aria-haspopup="true" aria-expanded="false">${ikon('aplikasi')}</button>
     <div class="aplikasi-panel" id="aplikasiPanel" hidden><div class="aplikasi-judul">Aplikasi Gezy</div>
     <div id="aplikasiIsi"><p class="aplikasi-status">Memuat aplikasi…</p></div>
@@ -260,12 +263,12 @@ document.addEventListener('keydown',function(ev){if(ev.key==='Escape')tutupAplik
 </script>${extra}</body></html>`;
 }
 
-export function loginPage(pesan = ''): string {
+export function loginPage(pesan = '', namaSekolah = namaSekolahTampil()): string {
   return layout(
     'Masuk',
     null,
     `<div class="card" style="max-width:420px;margin:40px auto"><h1>Masuk GezyPiket</h1>
-    <p class="muted">SMPN 1 Punggur — masuk dengan akun GezyLogin, atau username + kata sandi lokal untuk admin, guru, murid, dan orang tua.</p>
+    <p class="muted">${esc(namaSekolah)} — masuk dengan akun GezyLogin, atau username + kata sandi lokal untuk admin, guru, murid, dan orang tua.</p>
     ${pesan ? `<p style="color:var(--bad)">${esc(pesan)}</p>` : ''}
     <form method="post" action="/login">
     <label>Username</label><input name="username" autocomplete="username" required>
@@ -274,6 +277,8 @@ export function loginPage(pesan = ''): string {
     <p class="muted" style="text-align:center;margin:14px 0 8px">atau</p>
     <a class="btn ghost" style="width:100%" href="/auth/sso/start">Masuk dengan GezyLogin</a>
     <p class="muted">Murid: username = NIS. Lupa kata sandi? Minta reset ke admin atau wali kelas.</p></div>`,
+    '',
+    namaSekolah,
   );
 }
 
