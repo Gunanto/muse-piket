@@ -36,13 +36,15 @@
 // yang TIDAK ADA sama sekali (GezyLogin lama / fallback tanpa phone)
 // tidak mengosongkan nomor lokal; hanya null eksplisit yang menang.
 //
-// Nama sekolah pusat (1.10.0): GET /api/directory/school diambil
-// dengan token yang sama dan disimpan sebagai cache tampilan
-// (pengaturan 'nama_sekolah_pusat', src/sekolah.ts) saat terapkan;
-// simulasi hanya melaporkan namanya tanpa menyimpan. Gagal ambil
-// TIDAK menggagalkan sinkronisasi data master — nama terakhir/
-// bawaan tetap tampil, dicatat di catatan laporan. Kop cetak resmi
-// (pengaturan lokal nama_sekolah/teks_kop_cetak) tidak disentuh.
+// Nama sekolah + teks footer pusat (1.10.0 + 1.11.0): GET
+// /api/directory/school {name, footer_text} diambil dengan token
+// yang sama dan disimpan sebagai cache tampilan (pengaturan
+// 'nama_sekolah_pusat', src/sekolah.ts) saat terapkan; simulasi
+// hanya melaporkan nilainya tanpa menyimpan. Field kosong tidak
+// menimpa cache terakhir. Gagal ambil TIDAK menggagalkan
+// sinkronisasi data master — nilai terakhir/bawaan tetap tampil,
+// dicatat di catatan laporan. Kop cetak resmi (pengaturan lokal
+// nama_sekolah/teks_kop_cetak) tidak disentuh.
 //
 // Jenis kelamin (1.8.0): profil Directory mengekspos jenis_kelamin
 // L/P/null; disalin ke users.jenis_kelamin (migrasi 009) untuk sapaan
@@ -53,7 +55,7 @@ import { randomBytes } from 'node:crypto';
 import { q, q1, type Row } from './db';
 import { hashPassword, logAktivitas } from './auth';
 import { ssoConfig, type PeranLokal } from './sso';
-import { parseNamaSekolahPusat, terapkanNamaSekolahPusat } from './sekolah';
+import { parseNamaSekolahPusat, parseTeksFooterPusat, terapkanNamaSekolahPusat } from './sekolah';
 
 // ---------------------------------------------------------------------------
 // Konfigurasi
@@ -665,25 +667,35 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
   try {
     const token = await requestToken(cfg, fetchFn);
 
-    // Nama sekolah pusat (1.10.0): kegagalan di sini tidak boleh
-    // menggagalkan sinkronisasi data master di bawah.
+    // Nama sekolah + teks footer pusat (1.10.0 + 1.11.0):
+    // kegagalan di sini tidak boleh menggagalkan sinkronisasi
+    // data master di bawah.
     try {
       const dataSekolah = await directoryGet(cfg, token, '/api/directory/school', fetchFn);
       const namaPusat = parseNamaSekolahPusat(dataSekolah);
-      if (!namaPusat) {
-        catatan.push('Nama sekolah pusat kosong/tidak dikenal dari GezyLogin; nama terakhir tersimpan (atau bawaan) tetap tampil di sidebar/header/login.');
+      const footerPusat = parseTeksFooterPusat(dataSekolah);
+      if (!namaPusat && !footerPusat) {
+        catatan.push('Nama sekolah + teks footer pusat kosong/tidak dikenal dari GezyLogin; nilai terakhir tersimpan (atau bawaan) tetap tampil.');
       } else if (write) {
         const hasil = await terapkanNamaSekolahPusat(dataSekolah);
+        const bagian = [
+          namaPusat ? `Nama sekolah pusat: ${namaPusat} — kini tampil di sidebar/header/login dan teks WA` : null,
+          footerPusat ? `Teks footer pusat: ${footerPusat} — kini baris pertama footer` : null,
+        ].filter(Boolean).join('. ');
         catatan.push(
-          `Nama sekolah pusat: ${namaPusat} — kini tampil di sidebar/header/login dan teks WA` +
-          (hasil.tersimpan ? ' (tersimpan sebagai cache lokal).' : ' (cache lokal gagal disimpan; nama tampil sampai aplikasi restart).') +
-          ' Kop cetak resmi tetap pengaturan lokal nama_sekolah/teks_kop_cetak.',
+          bagian +
+          (hasil.tersimpan ? ' (tersimpan sebagai cache lokal).' : ' (cache lokal gagal disimpan; nilai tampil sampai aplikasi restart).') +
+          (namaPusat ? ' Kop cetak resmi tetap pengaturan lokal nama_sekolah/teks_kop_cetak.' : ''),
         );
       } else {
-        catatan.push(`Nama sekolah pusat: ${namaPusat} (simulasi: belum disimpan; jalankan Sinkronkan Sekarang untuk menyimpannya sebagai nama tampil).`);
+        const bagian = [
+          namaPusat ? `Nama sekolah pusat: ${namaPusat}` : null,
+          footerPusat ? `Teks footer pusat: ${footerPusat}` : null,
+        ].filter(Boolean).join('. ');
+        catatan.push(`${bagian} (simulasi: belum disimpan; jalankan Sinkronkan Sekarang untuk menyimpannya sebagai tampilan).`);
       }
     } catch {
-      catatan.push('Nama sekolah pusat belum bisa diambil dari GezyLogin; sinkronisasi data master tetap dilanjutkan dan nama terakhir tersimpan (atau bawaan) tetap tampil.');
+      catatan.push('Nama sekolah + teks footer pusat belum bisa diambil dari GezyLogin; sinkronisasi data master tetap dilanjutkan dan nilai terakhir tersimpan (atau bawaan) tetap tampil.');
     }
 
     const { period } = await directoryGet(cfg, token, '/api/directory/periods/active', fetchFn);

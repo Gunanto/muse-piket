@@ -86,6 +86,7 @@ const profiles: Record<string, any> = {
   '301': { sub: '301', name: 'Ibu Satu', username: 'ibu@example.com', roles: ['ortu'], status: 'aktif', phone: '081200030301', identities: [], parents: [] },
 };
 let schoolGagal = false;
+let footerSekolah = '© 2026 Footer Pusat Uji';
 const mockFetch = async (url: string, init?: any): Promise<Response> => {
   const u = new URL(url);
   const json = (data: any, status = 200) =>
@@ -101,7 +102,7 @@ const mockFetch = async (url: string, init?: any): Promise<Response> => {
   if (u.pathname === '/api/directory/school') {
     return schoolGagal
       ? json({ error: 'pusat mati' }, 500)
-      : json({ name: 'SMP Pusat Uji' });
+      : json({ name: 'SMP Pusat Uji', footer_text: footerSekolah });
   }
   if (u.pathname === '/api/directory/periods/active') {
     return json({ period: { id: 1, academic_year: '2026/2027', semester: 'Genap', starts_on: '2027-01-01', ends_on: '2027-06-30', is_active: 1 } });
@@ -182,8 +183,8 @@ check('simulasi tidak menulis: kelas tetap 1, murid tetap 2, ortu belum ada, nam
   (await hitung("SELECT COUNT(*) n FROM users WHERE peran = 'ORTU'")) === 0 &&
   (await satu('SELECT nama FROM users WHERE id = ?', [guruId])).nama === 'Guru Nama Lama');
 
-check('simulasi melaporkan nama sekolah pusat tanpa menyimpannya',
-  sim.catatan.some((c) => c.includes('SMP Pusat Uji') && c.includes('simulasi')) &&
+check('simulasi melaporkan nama + footer pusat tanpa menyimpannya',
+  sim.catatan.some((c) => c.includes('SMP Pusat Uji') && c.includes('© 2026 Footer Pusat Uji') && c.includes('simulasi')) &&
   !(await satu("SELECT nilai FROM pengaturan WHERE kunci = 'nama_sekolah_pusat'")));
 
 // ---------- 3) Terapkan ----------
@@ -191,9 +192,11 @@ const ter = await runSync({ mode: 'terapkan', triggeredBy, fetchFn: mockFetch as
 check('terapkan selesai tanpa baris gagal', ter.status === 'selesai' && ter.errors.length === 0,
   JSON.stringify(ter.errors));
 const cacheSekolah = await satu("SELECT nilai FROM pengaturan WHERE kunci = 'nama_sekolah_pusat'");
-check('nama sekolah pusat tersimpan sebagai cache tampilan (1.10.0)',
+check('nama + footer pusat tersimpan sebagai cache tampilan (1.10.0 + 1.11.0)',
   !!cacheSekolah && JSON.parse(cacheSekolah.nilai).name === 'SMP Pusat Uji' &&
-  ter.catatan.some((c) => c.includes('Nama sekolah pusat: SMP Pusat Uji')));
+  JSON.parse(cacheSekolah.nilai).footer_text === '© 2026 Footer Pusat Uji' &&
+  ter.catatan.some((c) => c.includes('Nama sekolah pusat: SMP Pusat Uji') &&
+    c.includes('Teks footer pusat: © 2026 Footer Pusat Uji')));
 check('kop cetak lokal tidak berubah oleh nama pusat',
   (await satu("SELECT nilai FROM pengaturan WHERE kunci = 'nama_sekolah'")).nilai === 'SEKOLAH LOKAL CETAK' &&
   (await satu("SELECT nilai FROM pengaturan WHERE kunci = 'teks_kop_cetak'")).nilai === 'KOP LOKAL CETAK');
@@ -260,10 +263,20 @@ check('field jenis_kelamin tidak ada: nilai lokal dipertahankan',
 schoolGagal = true;
 const sekolahGagalSync = await runSync({ mode: 'terapkan', triggeredBy, fetchFn: mockFetch as any });
 schoolGagal = false;
-check('school gagal: sync selesai, cache nama terakhir tetap, dicatat di catatan',
+check('school gagal: sync selesai, cache nama + footer terakhir tetap, dicatat di catatan',
   sekolahGagalSync.status === 'selesai' && sekolahGagalSync.errors.length === 0 &&
-  sekolahGagalSync.catatan.some((c) => c.includes('Nama sekolah pusat belum bisa diambil')) &&
-  JSON.parse((await satu("SELECT nilai FROM pengaturan WHERE kunci = 'nama_sekolah_pusat'")).nilai).name === 'SMP Pusat Uji');
+  sekolahGagalSync.catatan.some((c) => c.includes('Nama sekolah + teks footer pusat belum bisa diambil')) &&
+  JSON.parse((await satu("SELECT nilai FROM pengaturan WHERE kunci = 'nama_sekolah_pusat'")).nilai).name === 'SMP Pusat Uji' &&
+  JSON.parse((await satu("SELECT nilai FROM pengaturan WHERE kunci = 'nama_sekolah_pusat'")).nilai).footer_text === '© 2026 Footer Pusat Uji');
+
+// ---------- 4d) footer_text kosong: cache footer terakhir dipertahankan ----------
+footerSekolah = '';
+const footerKosongSync = await runSync({ mode: 'terapkan', triggeredBy, fetchFn: mockFetch as any });
+footerSekolah = '© 2026 Footer Pusat Uji';
+check('footer_text kosong: sync selesai, cache footer terakhir tidak ditimpa',
+  footerKosongSync.status === 'selesai' && footerKosongSync.errors.length === 0 &&
+  !footerKosongSync.catatan.some((c) => c.includes('Teks footer pusat:')) &&
+  JSON.parse((await satu("SELECT nilai FROM pengaturan WHERE kunci = 'nama_sekolah_pusat'")).nilai).footer_text === '© 2026 Footer Pusat Uji');
 
 // ---------- 5) Halaman + riwayat ----------
 const page = await app.handle(new Request('http://localhost/admin/sinkronisasi', {
@@ -277,6 +290,9 @@ check('nama sekolah pusat tampil di sidebar + halaman Sinkronisasi, kop lokal di
   pageText.includes('class="side-sekolah">SMP Pusat Uji</div>') &&
   pageText.includes('Nama sekolah tampil saat ini: <b>SMP Pusat Uji</b>') &&
   pageText.includes('Kop cetak resmi'));
+check('teks footer pusat tampil baris pertama footer + halaman Sinkronisasi, Versi tetap 1.11.0',
+  pageText.includes('Teks footer tampil saat ini: <b>© 2026 Footer Pusat Uji</b>') &&
+  pageText.includes('<footer class="footer"><div>© 2026 Footer Pusat Uji</div><div>Versi 1.11.0</div></footer>'));
 
 // ---------- 6) Callback SSO mengirim secret hanya bila env terisi ----------
 async function ujiCallbackSecret(adaSecret: boolean): Promise<string> {

@@ -1,12 +1,12 @@
 import { esc, type Row } from './db';
 import { ssoConfig } from './sso';
-import { namaSekolahTampil } from './sekolah';
+import { namaSekolahTampil, teksFooterTampil } from './sekolah';
 
 // Aturan versioning (semver): patch untuk perbaikan, minor untuk fitur
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.10.0';
+export const APP_VERSION = '1.11.0';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -225,7 +225,7 @@ export function layout(title: string, user: Row | null, body: string, extra = ''
 <title>${esc(title)} — GezyPiket</title><link rel="manifest" href="/public/manifest.json"><style>${CSS}</style></head>
 <body>${sidebar}${bottombar}
 <div class="main">${topbar}<div class="wrap">${body}</div>
-<footer class="footer"><div>© 2026 GezyTech App · Dikembangkan oleh <b>PakGun</b></div><div>Versi ${APP_VERSION}</div></footer></div>
+<footer class="footer"><div>${esc(teksFooterTampil())}</div><div>Versi ${APP_VERSION}</div></footer></div>
 <script>
 function temaAwal(){try{return localStorage.getItem('mp-tema')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'gelap')}catch(e){return 'gelap'}}
 // Ikon toggle tema mengikuti tema saat ini: 🌙 bila terang, ☀️ bila gelap.

@@ -15,7 +15,7 @@ import {
   failStaleRuns, SYNC_GROUPS, requestToken, directoryGet,
 } from './sync';
 import {
-  namaSekolahTampil, muatNamaSekolahTersimpan, segarkanNamaSekolahPusat,
+  namaSekolahTampil, teksFooterTampil, muatNamaSekolahTersimpan, segarkanNamaSekolahPusat,
   SEGAR_BERHASIL_MS,
 } from './sekolah';
 import {
@@ -67,14 +67,15 @@ function errJson(message: string, status = 400) {
 // Sesi lama berbasis jadwal (jadwal_id terisi, legacy) tetap terbaca
 // di riwayat/rekap lewat COALESCE(kelas_id, jadwal.kelas_id).
 
-// ---------- Nama sekolah pusat GezyLogin (1.10.0) ----------
-// Nama tampil (sidebar/header/login/teks WA) dari GET
-// /api/directory/school, cache persisten di pengaturan
-// 'nama_sekolah_pusat' (src/sekolah.ts, tanpa migrasi). Disegarkan
-// saat Sinkronisasi terapkan, dari respons apps, dan di latar
-// belakang saat startup/login/berkala 6 jam (ter-throttle).
-// Pusat gagal -> nama terakhir/bawaan, tidak pernah kosong dan
-// tidak pernah menggagalkan login/halaman. Kop cetak resmi tetap
+// ---------- Nama sekolah + teks footer pusat (1.10.0 + 1.11.0) ----------
+// Nama tampil (sidebar/header/login/teks WA) dan baris pertama
+// footer dari GET /api/directory/school {name, footer_text},
+// cache persisten di pengaturan 'nama_sekolah_pusat'
+// (src/sekolah.ts, tanpa migrasi). Disegarkan saat Sinkronisasi
+// terapkan, dari respons apps, dan di latar belakang saat
+// startup/login/berkala 6 jam (ter-throttle). Pusat gagal/field
+// kosong -> nilai terakhir/bawaan, tidak pernah kosong dan tidak
+// pernah menggagalkan login/halaman. Kop cetak resmi tetap
 // pengaturan lokal nama_sekolah/teks_kop_cetak (kartu QR + surat
 // izin pulang di bawah tidak berubah sumbernya).
 function segarkanNamaSekolahDiLatar(): void {
@@ -2815,6 +2816,7 @@ app.get('/admin/sinkronisasi', async ({ user, query }) => {
   <p class="muted">Satu arah: periode aktif, kelas + wali, guru/staf, murid enrolmen aktif, dan ortu beserta relasinya ditarik dari pusat, termasuk <b>nomor HP (phone)</b> guru/murid/ortu untuk WA Perlu Dihubungi dan <b>jenis kelamin (L/P)</b> untuk sapaan Beranda Bpk./Ibu — pusat menang termasuk yang dikosongkan. Yang tidak disentuh: jadwal piket, kartu QR, sesi absensi harian, kehadiran, laporan, dan kata sandi lokal. Murid yang hilang dari pusat dinonaktifkan, tidak dihapus. Admin lokal murni tidak dinonaktifkan.</p>
   ${statusKonfig}
   <p>Nama sekolah tampil saat ini: <b>${esc(namaSekolahTampil())}</b> <span class="muted">(dari GezyLogin pusat, disegarkan saat Sinkronkan Sekarang; pusat mati memakai nama terakhir tersimpan. Kop cetak resmi surat izin pulang + kartu QR tetap pengaturan lokal <code>nama_sekolah</code>/<code>teks_kop_cetak</code>.)</span></p>
+  <p>Teks footer tampil saat ini: <b>${esc(teksFooterTampil())}</b> <span class="muted">(baris pertama footer dari GezyLogin pusat, cache yang sama; pusat mati/field kosong memakai teks terakhir tersimpan atau bawaan. Baris Versi tetap versi aplikasi GezyPiket.)</span></p>
   ${tombol}
   </div>
   ${laporanTerakhir}
@@ -3202,7 +3204,7 @@ app.get('/anak', async ({ user }) => {
 });
 
 if (import.meta.main) {
-  // Nama sekolah terakhir tersimpan dulu (halaman pertama sesudah
+  // Nama sekolah + teks footer terakhir tersimpan dulu (halaman pertama sesudah
   // restart langsung benar walau pusat mati), baru listen +
   // penyegaran latar belakang + berkala 6 jam.
   await muatNamaSekolahTersimpan();

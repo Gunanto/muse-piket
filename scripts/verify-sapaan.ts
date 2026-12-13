@@ -95,7 +95,8 @@ if (hariIni <= 6) {
   check('Minggu: guru jadwal Sabtu jujur tidak piket hari ini',
     bPiket.includes('Anda tidak piket hari ini. Jadwal piket Anda: Sabtu.'));
 }
-check('footer Versi 1.10.0', bPiket.includes('Versi 1.10.0'));
+check('footer bawaan pusat + Versi 1.11.0',
+  bPiket.includes('<div>© 2026 GezyTech App · Dikembangkan oleh PakGun</div><div>Versi 1.11.0</div>'));
 
 const bTidak = await beranda('guru-tidak');
 check('guru P disapa Ibu', bTidak.includes(`${salam}, Ibu Siti Guru`));

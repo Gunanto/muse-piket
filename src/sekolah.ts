@@ -1,17 +1,24 @@
-// Nama sekolah pusat GezyLogin (1.10.0) — satu sumber untuk nama
-// sekolah yang TAMPIL di GezyPiket (sidebar/header, halaman login,
-// teks WA Perlu Dihubungi):
+// Nama sekolah + teks footer pusat GezyLogin (1.10.0 + 1.11.0) —
+// satu sumber untuk nama sekolah yang TAMPIL di GezyPiket
+// (sidebar/header, halaman login, teks WA Perlu Dihubungi) dan
+// baris pertama footer semua halaman:
 //
-//   GET /api/directory/school        -> {"name":"SMPN 1 Punggur"}
-//   GET /api/directory/users/:sub/apps -> {..., "school":{"name":...}}
+//   GET /api/directory/school
+//     -> {"name":"SMPN 1 Punggur","footer_text":"© 2026 ..."}
+//   GET /api/directory/users/:sub/apps
+//     -> {..., "school":{"name":..., "footer_text":...}}
 //   auth client_credentials scope directory:read (secret yang sama
 //   dengan sinkronisasi, GEZYLOGIN_CLIENT_SECRET)
 //
-// Nama terakhir yang berhasil diambil disimpan persisten di tabel
+// Nilai terakhir yang berhasil diambil disimpan persisten di tabel
 // pengaturan yang sudah ada (kunci 'nama_sekolah_pusat', JSON
-// {name, fetched_at}) — TIDAK perlu migrasi. Pusat mati/gagal ->
-// nama terakhir tersimpan tetap tampil; belum pernah berhasil ->
-// bawaan "SMPN 1 Punggur". Nama tampil tidak pernah kosong.
+// {name, footer_text, fetched_at}) — TIDAK perlu migrasi, dan cache
+// lama 1.10.0 {name, fetched_at} tetap terbaca. Pusat mati/gagal
+// atau field kosong -> nilai terakhir tersimpan tetap tampil;
+// belum pernah berhasil -> bawaan "SMPN 1 Punggur" dan
+// "© 2026 GezyTech App · Dikembangkan oleh PakGun". Nama dan teks
+// footer tampil tidak pernah kosong; baris "Versi x.y.z" footer
+// tetap versi aplikasi lokal, bukan dari pusat.
 //
 // SENGAJA terpisah dari pengaturan lokal 'nama_sekolah' +
 // 'teks_kop_cetak': dokumen cetak resmi (kop surat izin pulang,
@@ -26,6 +33,7 @@
 import { q, q1 } from './db';
 
 export const NAMA_SEKOLAH_BAWAAN = 'SMPN 1 Punggur';
+export const TEKS_FOOTER_BAWAAN = '© 2026 GezyTech App · Dikembangkan oleh PakGun';
 export const KUNCI_NAMA_SEKOLAH_PUSAT = 'nama_sekolah_pusat';
 
 /** Segarkan paling sering 6 jam sekali sesudah berhasil. */
@@ -34,16 +42,35 @@ export const SEGAR_BERHASIL_MS = 6 * 60 * 60 * 1000;
 export const SEGAR_GAGAL_MS = 15 * 60 * 1000;
 
 const MAKS_PANJANG_NAMA = 120;
+const MAKS_PANJANG_FOOTER = 240;
 
-/** Rapikan nama dari pusat; kosong/bukan teks -> null (tidak ditebak). */
-export function rapikanNamaSekolah(v: unknown): string | null {
+function rapikanTeks(v: unknown, maks: number): string | null {
   if (typeof v !== 'string') return null;
-  const s = v.replace(/\s+/g, ' ').trim().slice(0, MAKS_PANJANG_NAMA).trim();
+  const s = v.replace(/\s+/g, ' ').trim().slice(0, maks).trim();
   return s || null;
 }
 
+/** Rapikan nama dari pusat; kosong/bukan teks -> null (tidak ditebak). */
+export function rapikanNamaSekolah(v: unknown): string | null {
+  return rapikanTeks(v, MAKS_PANJANG_NAMA);
+}
+
+/** Rapikan teks footer dari pusat; kosong/bukan teks -> null. */
+export function rapikanTeksFooter(v: unknown): string | null {
+  return rapikanTeks(v, MAKS_PANJANG_FOOTER);
+}
+
+function objekSekolah(data: unknown): Record<string, unknown> | null {
+  if (!data || typeof data !== 'object') return null;
+  const d = data as Record<string, unknown>;
+  if (d.school && typeof d.school === 'object') {
+    return d.school as Record<string, unknown>;
+  }
+  return d;
+}
+
 /**
- * Nama sekolah dari respons pusat, bentuk kontrak 1.35.0:
+ * Nama sekolah dari respons pusat, bentuk kontrak GezyLogin:
  * endpoint school {"name": ...}, endpoint apps {"school":{"name":...}}.
  * Bentuk lain (school string, nama) diterima defensif; selain itu null.
  */
@@ -53,11 +80,25 @@ export function parseNamaSekolahPusat(data: unknown): string | null {
   const langsung = rapikanNamaSekolah(d.name ?? d.nama);
   if (langsung) return langsung;
   if (typeof d.school === 'string') return rapikanNamaSekolah(d.school);
-  if (d.school && typeof d.school === 'object') {
-    const s = d.school as Record<string, unknown>;
-    return rapikanNamaSekolah(s.name ?? s.nama);
-  }
-  return null;
+  const s = objekSekolah(data);
+  return s ? rapikanNamaSekolah(s.name ?? s.nama) : null;
+}
+
+/**
+ * Teks footer dari respons pusat, bentuk kontrak GezyLogin:
+ * endpoint school {"footer_text": ...}, endpoint apps
+ * {"school":{"footer_text":...}}. Kosong/bukan teks -> null,
+ * pemanggil mempertahankan cache terakhir/bawaan.
+ */
+export function parseTeksFooterPusat(data: unknown): string | null {
+  const s = objekSekolah(data);
+  if (!s) return null;
+  const langsung = rapikanTeksFooter(s.footer_text ?? s.footerText ?? s.teks_footer);
+  if (langsung) return langsung;
+  // Respons apps yang school-nya objek sudah ditangani di atas;
+  // jaga-jaga footer_text di level terluar tetap diterima.
+  const d = data as Record<string, unknown>;
+  return s === d ? null : rapikanTeksFooter(d.footer_text ?? d.footerText ?? d.teks_footer);
 }
 
 // ---------------------------------------------------------------------------
@@ -86,6 +127,7 @@ const penyimpanDb: PenyimpanNamaSekolah = {
 };
 
 let namaTerakhir: string | null = null;
+let footerTerakhir: string | null = null;
 let diambilPada: number | null = null;
 let percobaanTerakhirPada: number | null = null;
 let sedangSegar: Promise<string> | null = null;
@@ -93,6 +135,7 @@ let sedangSegar: Promise<string> | null = null;
 /** Untuk tes: kosongkan cache memori antar skenario. */
 export function resetNamaSekolahUntukTes(): void {
   namaTerakhir = null;
+  footerTerakhir = null;
   diambilPada = null;
   percobaanTerakhirPada = null;
   sedangSegar = null;
@@ -103,9 +146,15 @@ export function namaSekolahTampil(): string {
   return namaTerakhir ?? NAMA_SEKOLAH_BAWAAN;
 }
 
+/** Teks baris pertama footer sekarang; tidak pernah kosong. */
+export function teksFooterTampil(): string {
+  return footerTerakhir ?? TEKS_FOOTER_BAWAAN;
+}
+
 /**
- * Muat nama terakhir tersimpan dari pengaturan (startup). Nilai
- * rusak/kosong/DB gagal -> bawaan, tidak pernah melempar.
+ * Muat nama + teks footer terakhir tersimpan dari pengaturan
+ * (startup). Cache lama 1.10.0 tanpa footer_text -> footer bawaan.
+ * Nilai rusak/kosong/DB gagal -> bawaan, tidak pernah melempar.
  */
 export async function muatNamaSekolahTersimpan(
   penyimpan: PenyimpanNamaSekolah = penyimpanDb,
@@ -114,40 +163,47 @@ export async function muatNamaSekolahTersimpan(
     const mentah = await penyimpan.baca();
     if (mentah) {
       let nama: string | null = null;
+      let footer: string | null = null;
       let fetchedAt: number | null = null;
       try {
         const parsed = JSON.parse(mentah);
         nama = parseNamaSekolahPusat(parsed);
+        footer = parseTeksFooterPusat(parsed);
         const t = Number((parsed as any)?.fetched_at);
         fetchedAt = Number.isFinite(t) && t > 0 ? t : null;
       } catch {
         // Bukan JSON: terima sebagai nama polos (toleran).
         nama = rapikanNamaSekolah(mentah);
       }
-      if (nama) {
-        namaTerakhir = nama;
-        diambilPada = fetchedAt;
-      }
+      if (nama) namaTerakhir = nama;
+      if (footer) footerTerakhir = footer;
+      if (nama || footer) diambilPada = fetchedAt;
     }
   } catch {
-    // DB belum siap/gagal: nama bawaan/terakhir di memori tetap tampil.
+    // DB belum siap/gagal: nilai bawaan/terakhir di memori tetap tampil.
   }
   return namaSekolahTampil();
 }
 
 export interface HasilTerapkanNamaSekolah {
   nama: string;
+  footer: string;
   /** true bila nama pusat valid dan kini yang tampil. */
   diperbarui: boolean;
+  /** true bila teks footer pusat valid dan kini yang tampil. */
+  footerDiperbarui: boolean;
   /** true bila berhasil disimpan persisten (atau simpan=false). */
   tersimpan: boolean;
 }
 
 /**
- * Terapkan respons pusat (endpoint school/apps) sebagai nama tampil
- * + simpan persisten. Respons tanpa nama valid tidak mengubah apa
- * pun. Kegagalan simpan tidak menggagalkan tampilan (memori tetap
- * memakai nama baru; restart kembali ke nama tersimpan sebelumnya).
+ * Terapkan respons pusat (endpoint school/apps) sebagai nama +
+ * teks footer tampil, lalu simpan persisten sebagai satu cache.
+ * Field yang kosong/tidak valid tidak menimpa nilai terakhir
+ * (mis. respons lama tanpa footer_text mempertahankan footer
+ * tersimpan/bawaan, dan sebaliknya). Respons tanpa keduanya tidak
+ * mengubah apa pun. Kegagalan simpan tidak menggagalkan tampilan
+ * (memori tetap memakai nilai baru; restart kembali ke cache lama).
  */
 export async function terapkanNamaSekolahPusat(
   data: unknown,
@@ -158,28 +214,43 @@ export async function terapkanNamaSekolahPusat(
   } = {},
 ): Promise<HasilTerapkanNamaSekolah> {
   const nama = parseNamaSekolahPusat(data);
-  if (!nama) return { nama: namaSekolahTampil(), diperbarui: false, tersimpan: false };
+  const footer = parseTeksFooterPusat(data);
+  if (!nama && !footer) {
+    return {
+      nama: namaSekolahTampil(), footer: teksFooterTampil(),
+      diperbarui: false, footerDiperbarui: false, tersimpan: false,
+    };
+  }
   const sekarang = opts.sekarang ?? Date.now();
-  namaTerakhir = nama;
+  if (nama) namaTerakhir = nama;
+  if (footer) footerTerakhir = footer;
   diambilPada = sekarang;
   percobaanTerakhirPada = sekarang;
-  if (opts.simpan === false) return { nama, diperbarui: true, tersimpan: true };
+  const hasil = {
+    nama: namaSekolahTampil(), footer: teksFooterTampil(),
+    diperbarui: !!nama, footerDiperbarui: !!footer,
+  };
+  if (opts.simpan === false) return { ...hasil, tersimpan: true };
   try {
-    await (opts.penyimpan ?? penyimpanDb).simpan(
-      JSON.stringify({ name: nama, fetched_at: sekarang }),
-    );
-    return { nama, diperbarui: true, tersimpan: true };
+    // Simpan gabungan nilai tampil terakhir supaya field yang
+    // kosong pada respons ini tidak menghapus cache field lain.
+    const cache: Record<string, unknown> = {};
+    if (namaTerakhir) cache.name = namaTerakhir;
+    if (footerTerakhir) cache.footer_text = footerTerakhir;
+    cache.fetched_at = sekarang;
+    await (opts.penyimpan ?? penyimpanDb).simpan(JSON.stringify(cache));
+    return { ...hasil, tersimpan: true };
   } catch {
-    return { nama, diperbarui: true, tersimpan: false };
+    return { ...hasil, tersimpan: false };
   }
 }
 
 /**
- * Segarkan nama dari pusat lewat pengambil yang diberikan pemanggil
- * (token/endpoint urusan pemanggil). Ter-throttle: sesudah berhasil
- * 6 jam, sesudah gagal 15 menit, kecuali paksa (Sinkronisasi).
- * Panggilan bersamaan digabung jadi satu. Tidak pernah melempar:
- * gagal -> nama terakhir/bawaan.
+ * Segarkan nama + teks footer dari pusat lewat pengambil yang
+ * diberikan pemanggil (token/endpoint urusan pemanggil).
+ * Ter-throttle: sesudah berhasil 6 jam, sesudah gagal 15 menit,
+ * kecuali paksa (Sinkronisasi). Panggilan bersamaan digabung jadi
+ * satu. Tidak pernah melempar: gagal -> nilai terakhir/bawaan.
  */
 export async function segarkanNamaSekolahPusat(
   ambil: () => Promise<unknown>,

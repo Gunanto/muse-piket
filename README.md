@@ -59,8 +59,9 @@ bagian Perlu Dihubungi);
 Sapaan Beranda);
 **pengalih aplikasi di header SELESAI di 1.9.0** (lihat bagian
 Pengalih aplikasi);
-**nama sekolah pusat GezyLogin SELESAI di 1.10.0** (lihat bagian
-Nama sekolah pusat).
+**nama sekolah pusat GezyLogin SELESAI di 1.10.0** dan
+**teks footer pusat SELESAI di 1.11.0** (lihat bagian
+Nama sekolah + teks footer pusat).
 
 ## SSO GezyLogin (1.1.0)
 
@@ -168,23 +169,31 @@ panel hanya menampilkan tautan **Portal GezyLogin**
 tidak menunggu pusat (panel dimuat malas saat pertama dibuka,
 timeout 5 detik). Tidak ada migrasi; deploy cukup pull + restart.
 
-## Nama sekolah pusat (1.10.0)
+## Nama sekolah + teks footer pusat (1.10.0 + 1.11.0)
 
 Nama sekolah yang **tampil** di GezyPiket — sidebar/header, halaman
-login, dan teks WA Perlu Dihubungi — berasal dari GezyLogin pusat:
-`GET /api/directory/school` -> `{"name":"SMPN 1 Punggur"}` dengan
-token `client_credentials` scope `directory:read` (secret yang sama
-dengan sinkronisasi). Nama terakhir yang berhasil diambil disimpan
-sebagai cache persisten di tabel `pengaturan` kunci
-`nama_sekolah_pusat` (**tanpa migrasi**), disegarkan saat
+login, dan teks WA Perlu Dihubungi — dan **baris pertama footer**
+semua halaman berasal dari GezyLogin pusat:
+`GET /api/directory/school` ->
+`{"name":"SMPN 1 Punggur","footer_text":"© 2026 GezyTech App · Dikembangkan oleh PakGun"}`
+dengan token `client_credentials` scope `directory:read` (secret
+yang sama dengan sinkronisasi). Nilai terakhir yang berhasil
+diambil disimpan sebagai satu cache persisten di tabel
+`pengaturan` kunci `nama_sekolah_pusat` (JSON
+`{name, footer_text, fetched_at}`, **tanpa migrasi**; cache lama
+1.10.0 tanpa `footer_text` tetap terbaca), disegarkan saat
 **Sinkronkan Sekarang**, dari respons pengalih aplikasi
-(`school:{name}`), dan di latar belakang saat startup/login/berkala
-6 jam (ter-throttle). Pusat mati/gagal: nama terakhir tersimpan
-tetap tampil; belum pernah berhasil: bawaan `SMPN 1 Punggur`; nama
-tampil tidak pernah kosong dan kegagalan pusat tidak menggagalkan
-login, halaman, maupun sinkronisasi data master (dicatat di catatan
-laporan sinkronisasi). Halaman **Admin → Sinkronisasi** menampilkan
-nama yang sedang tampil beserta sumbernya.
+(`school:{name, footer_text}`), dan di latar belakang saat
+startup/login/berkala 6 jam (ter-throttle). Pusat mati/gagal atau
+field kosong: nilai terakhir tersimpan tetap tampil (field kosong
+tidak menimpa cache field lain); belum pernah berhasil: bawaan
+`SMPN 1 Punggur` dan `© 2026 GezyTech App · Dikembangkan oleh PakGun`.
+Nama dan teks footer tampil tidak pernah kosong, baris
+`Versi x.y.z` footer tetap versi aplikasi GezyPiket, dan kegagalan
+pusat tidak menggagalkan login, halaman, maupun sinkronisasi data
+master (dicatat di catatan laporan sinkronisasi). Halaman
+**Admin → Sinkronisasi** menampilkan nama + teks footer yang
+sedang tampil beserta sumbernya.
 
 Dokumen cetak resmi **tidak** mengikuti nama pusat: kop surat izin
 pulang tetap pengaturan lokal `teks_kop_cetak` + `nama_sekolah`, dan
