@@ -6,7 +6,7 @@ import { namaSekolahTampil, teksFooterTampil } from './sekolah';
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.11.0';
+export const APP_VERSION = '1.11.1';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -58,6 +58,17 @@ h1{font-size:22px;margin:4px 0 12px}h2{font-size:17px;margin:0 0 10px}.muted{col
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.row>*{flex:1;min-width:140px}
 input,select,textarea{background:var(--input);border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%}
 label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+/* Tombol mata lihat/sembunyikan kata sandi (1.11.1): target sentuh
+   44x44 di dalam field, warna mengikuti variabel tema gelap/terang. */
+.sandi-wrap{position:relative;display:block}
+.sandi-wrap input{padding-right:52px;min-height:48px}
+.sandi-mata{position:absolute;right:2px;top:50%;transform:translateY(-50%);width:44px;height:44px;min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center;background:none;border:0;border-radius:10px;color:var(--muted);cursor:pointer;padding:0}
+.sandi-mata:hover{color:var(--text);background:var(--card2)}
+.sandi-mata:focus-visible{outline:2px solid var(--accent2);outline-offset:-2px}
+.sandi-mata svg{display:block}
+.sandi-mata .ikon-sembunyi{display:none}
+.sandi-mata[aria-pressed="true"] .ikon-lihat{display:none}
+.sandi-mata[aria-pressed="true"] .ikon-sembunyi{display:block}
 .btn{display:inline-block;background:var(--accent);color:#fff;border:0;border-radius:10px;padding:11px 18px;cursor:pointer;text-decoration:none;text-align:center;min-height:44px}
 .btn.ghost{background:var(--card2);color:var(--text);border:1px solid var(--line)}
 .btn.danger{background:var(--bad)}.btn.ok{background:var(--ok)}
@@ -113,7 +124,7 @@ th{color:var(--muted);font-size:13px}
    tombol grid bukan tombol paling kanan, panel 308px yang menempel
    ke tombol akan meluber keluar layar kiri. */
 .aplikasi-panel{position:fixed;left:12px;right:12px;width:auto;top:68px}}
-@media print{.sidebar,.topbar,.bottombar,.noprint,.footer,.tema-mengambang{display:none!important}.main{margin-left:0}body{background:#fff;color:#000}.card{border:1px solid #999;break-inside:avoid}}
+@media print{.sidebar,.topbar,.bottombar,.noprint,.footer,.tema-mengambang,.sandi-mata{display:none!important}.main{margin-left:0}body{background:#fff;color:#000}.card{border:1px solid #999;break-inside:avoid}}
 `;
 
 const IKON: Record<string, string> = {
@@ -137,6 +148,22 @@ const IKON: Record<string, string> = {
 
 function ikon(nama: string): string {
   return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IKON[nama] || ''}</svg>`;
+}
+
+// Ikon mata / mata coret (gaya Feather, sama seperti ikon lain).
+const IKON_MATA = '<svg class="ikon-lihat" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+const IKON_MATA_CORET = '<svg class="ikon-sembunyi" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+
+/**
+ * Field kata sandi dengan tombol mata lihat/sembunyikan (1.11.1).
+ * `atribut` adalah atribut input tepercaya dari kode sendiri (name,
+ * autocomplete, required, placeholder, minlength) — JANGAN isi dari
+ * data pengguna. type="password" selalu dipasang di sini; tombolnya
+ * type="button" sehingga tidak pernah ikut submit. Perilaku toggle
+ * ada di skrip layout (delegasi klik .sandi-mata).
+ */
+export function fieldSandi(atribut: string): string {
+  return `<span class="sandi-wrap"><input ${atribut} type="password"><button type="button" class="sandi-mata" aria-label="Tampilkan kata sandi" aria-pressed="false" title="Tampilkan kata sandi">${IKON_MATA}${IKON_MATA_CORET}</button></span>`;
 }
 
 interface MenuItem {
@@ -257,6 +284,34 @@ if(!d.apps||!d.apps.length){var s=document.createElement('p');s.className='aplik
 var kisi=document.createElement('div');kisi.className='aplikasi-kisi';
 d.apps.forEach(function(a){kisi.appendChild(ubinAplikasi(a));});isi.appendChild(kisi);
 }).catch(function(){isi.textContent='';var s=document.createElement('p');s.className='aplikasi-status';s.textContent='Daftar aplikasi belum tersedia.';isi.appendChild(s);});}
+// Tombol mata kata sandi (1.11.1): field yang dirender fieldSandi()
+// sudah punya tombol; field password lain yang belum terbungkus
+// (mis. ditambah belakangan) dibungkus otomatis di sini — yang sudah
+// terbungkus dilewati, jadi tidak pernah dobel. Klik hanya mengganti
+// type password<->text: nilai tidak berubah, fokus + posisi kursor
+// dikembalikan ke field, tombol type=button tidak ikut submit.
+function tombolMataSandi(){var b=document.createElement('button');b.type='button';b.className='sandi-mata';b.setAttribute('aria-label','Tampilkan kata sandi');b.setAttribute('aria-pressed','false');b.title='Tampilkan kata sandi';
+b.innerHTML='<svg class="ikon-lihat" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>'
++'<svg class="ikon-sembunyi" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+return b;}
+document.querySelectorAll('input[type=password]').forEach(function(inp){
+if(inp.closest('.sandi-wrap'))return;
+var wrap=document.createElement('span');wrap.className='sandi-wrap';
+inp.parentNode.insertBefore(wrap,inp);wrap.appendChild(inp);wrap.appendChild(tombolMataSandi());});
+document.addEventListener('click',function(ev){
+var btn=ev.target.closest?ev.target.closest('.sandi-mata'):null;
+if(!btn)return;
+var wrap=btn.closest('.sandi-wrap');if(!wrap)return;
+var inp=wrap.querySelector('input');if(!inp)return;
+var tampil=inp.type==='password';
+var awal=null,akhir=null;try{awal=inp.selectionStart;akhir=inp.selectionEnd;}catch(e){}
+inp.type=tampil?'text':'password';
+btn.setAttribute('aria-pressed',String(tampil));
+btn.setAttribute('aria-label',tampil?'Sembunyikan kata sandi':'Tampilkan kata sandi');
+btn.title=tampil?'Sembunyikan kata sandi':'Tampilkan kata sandi';
+inp.focus({preventScroll:true});
+try{if(awal!==null)inp.setSelectionRange(awal,akhir);}catch(e){}
+});
 document.addEventListener('click',function(ev){var p=document.getElementById('notifPanel');if(p&&!p.hidden){p.hidden=true;var b=document.getElementById('notifBtn');if(b)b.setAttribute('aria-expanded','false');}
 var ap=document.getElementById('aplikasiPanel');if(ap&&!ap.hidden&&!ap.contains(ev.target))tutupAplikasi();});
 document.addEventListener('keydown',function(ev){if(ev.key==='Escape')tutupAplikasi();});
@@ -272,7 +327,7 @@ export function loginPage(pesan = '', namaSekolah = namaSekolahTampil()): string
     ${pesan ? `<p style="color:var(--bad)">${esc(pesan)}</p>` : ''}
     <form method="post" action="/login">
     <label>Username</label><input name="username" autocomplete="username" required>
-    <label>Kata sandi</label><input name="password" type="password" autocomplete="current-password" required>
+    <label>Kata sandi</label>${fieldSandi('name="password" autocomplete="current-password" required')}
     <div style="margin-top:14px"><button class="btn" style="width:100%">Masuk</button></div></form>
     <p class="muted" style="text-align:center;margin:14px 0 8px">atau</p>
     <a class="btn ghost" style="width:100%" href="/auth/sso/start">Masuk dengan GezyLogin</a>

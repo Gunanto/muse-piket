@@ -61,7 +61,13 @@ Sapaan Beranda);
 Pengalih aplikasi);
 **nama sekolah pusat GezyLogin SELESAI di 1.10.0** dan
 **teks footer pusat SELESAI di 1.11.0** (lihat bagian
-Nama sekolah + teks footer pusat).
+Nama sekolah + teks footer pusat);
+**tombol mata lihat/sembunyikan kata sandi di semua field kata sandi
+(login, ganti sandi, tambah pengguna) SELESAI di 1.11.1** — tombol
+`type="button"` 44×44 px ber-`aria-label` "Tampilkan kata sandi" /
+"Sembunyikan kata sandi", hanya mengganti `type` password↔text tanpa
+mengubah nilai dan tanpa ikut submit; field kata sandi awal tambah
+pengguna yang sebelumnya teks polos kini `type="password"`.
 
 ## SSO GezyLogin (1.1.0)
 

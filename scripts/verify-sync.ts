@@ -290,9 +290,9 @@ check('nama sekolah pusat tampil di sidebar + halaman Sinkronisasi, kop lokal di
   pageText.includes('class="side-sekolah">SMP Pusat Uji</div>') &&
   pageText.includes('Nama sekolah tampil saat ini: <b>SMP Pusat Uji</b>') &&
   pageText.includes('Kop cetak resmi'));
-check('teks footer pusat tampil baris pertama footer + halaman Sinkronisasi, Versi tetap 1.11.0',
+check('teks footer pusat tampil baris pertama footer + halaman Sinkronisasi, Versi tetap 1.11.1',
   pageText.includes('Teks footer tampil saat ini: <b>© 2026 Footer Pusat Uji</b>') &&
-  pageText.includes('<footer class="footer"><div>© 2026 Footer Pusat Uji</div><div>Versi 1.11.0</div></footer>'));
+  pageText.includes('<footer class="footer"><div>© 2026 Footer Pusat Uji</div><div>Versi 1.11.1</div></footer>'));
 
 // ---------- 6) Callback SSO mengirim secret hanya bila env terisi ----------
 async function ujiCallbackSecret(adaSecret: boolean): Promise<string> {

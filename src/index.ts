@@ -5,7 +5,7 @@ import {
   logAktivitas, isPiketOnDuty, sha256, type User,
 } from './auth';
 import { newQrToken, tokenHash, qrDataUrl } from './qr';
-import { layout, loginPage, dashboardPage } from './views';
+import { layout, loginPage, dashboardPage, fieldSandi } from './views';
 import {
   ssoConfig, authorizeUrl, newSsoState, newCodeVerifier, pkceChallenge,
   stateCocok, parseUserinfo, decideSsoLink, peranCocok,
@@ -1152,7 +1152,7 @@ app.get('/ganti-sandi', async ({ user }) => {
     layout('Ganti kata sandi', u, `<div class="card" style="max-width:420px;margin:20px auto"><h1>Ganti kata sandi</h1>
     <p class="muted">Kata sandi awal wajib diganti saat login pertama.</p>
     <form method="post" action="/ganti-sandi">
-    <label>Kata sandi baru (min. 6 karakter)</label><input name="password" type="password" required minlength="6">
+    <label>Kata sandi baru (min. 6 karakter)</label>${fieldSandi('name="password" autocomplete="new-password" required minlength="6"')}
     <div style="margin-top:14px"><button class="btn" style="width:100%">Simpan kata sandi baru</button></div></form></div>`),
     { headers: { 'Content-Type': 'text/html; charset=utf-8' } },
   );
@@ -2662,7 +2662,7 @@ async function halamanPengguna(
   <div class="card"><h2>Tambah pengguna</h2><form method="post" action="/admin/pengguna"><div class="row">
   <input name="username" placeholder="Username" required><input name="nama" placeholder="Nama" required>
   <select name="peran"><option>ADMIN</option><option>GURU</option><option>MURID</option><option>ORTU</option></select>
-  <input name="password" placeholder="Kata sandi awal" required></div><button class="btn" style="margin-top:10px">Tambah pengguna</button></form>
+  ${fieldSandi('name="password" placeholder="Kata sandi awal" autocomplete="new-password" required')}</div><button class="btn" style="margin-top:10px">Tambah pengguna</button></form>
   <p class="muted">Akun guru/murid/ortu sebaiknya datang dari Sinkronisasi GezyLogin. Akun murid/ortu juga bisa diterbitkan massal dari impor murid (username murid = NIS).</p></div>
   <div class="card"><h2>Impor murid (CSV)</h2>
   <p class="muted">Format per baris: <b>nis,nama,kelas[,L/P]</b>. Baris header boleh ada.

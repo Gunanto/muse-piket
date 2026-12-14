@@ -29,5 +29,5 @@
     "verify:sapaan": "DB_NAME=muse_piket_sapaan_test bun run scripts/verify-sapaan.ts"
   },
   "type": "module",
-  "version": "1.11.0"
+  "version": "1.11.1"
 }
