@@ -355,6 +355,8 @@ export interface SyncReport {
   errors: SyncErrorEntry[];
   catatan: string[];
   runId: number | null;
+  /** Durasi jalan sinkronisasi (1.12.0, untuk laporan status ke pusat). */
+  durasiMs: number;
 }
 
 export const SYNC_GROUPS = ['periode', 'kelas', 'guru', 'murid', 'ortu', 'relasi'] as const;
@@ -562,6 +564,12 @@ export interface RunSyncOpts {
   triggeredBy: { id: number; nama: string } | null;
   fetchFn?: FetchFn;
   env?: Record<string, string | undefined>;
+  /**
+   * Dipanggil sesudah laporan tercatat di sync_runs (1.12.0: pencatatan
+   * keadaan sinkronisasi otomatis + laporan status manual ke pusat).
+   * Best effort — kegagalannya tidak menggagalkan sinkronisasi.
+   */
+  onSelesai?: (report: SyncReport) => Promise<void>;
 }
 
 const STALE_RUN_MS = 15 * 60 * 1000;
@@ -650,6 +658,7 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
   const counts = emptyCounts();
   const errors: SyncErrorEntry[] = [];
   const catatan: string[] = [];
+  const mulaiMs = Date.now();
 
   const finish = async (status: 'selesai' | 'gagal'): Promise<SyncReport> => {
     await q(
@@ -661,7 +670,18 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
         status, counts,
       });
     }
-    return { mode: opts.mode, status, counts, errors, catatan, runId };
+    const report: SyncReport = {
+      mode: opts.mode, status, counts, errors, catatan, runId,
+      durasiMs: Date.now() - mulaiMs,
+    };
+    if (opts.onSelesai) {
+      try {
+        await opts.onSelesai(report);
+      } catch (e) {
+        console.error('Pencatatan sesudah sinkronisasi gagal:', e);
+      }
+    }
+    return report;
   };
 
   try {

@@ -67,7 +67,9 @@ Nama sekolah + teks footer pusat);
 `type="button"` 44×44 px ber-`aria-label` "Tampilkan kata sandi" /
 "Sembunyikan kata sandi", hanya mengganti `type` password↔text tanpa
 mengubah nilai dan tanpa ikut submit; field kata sandi awal tambah
-pengguna yang sebelumnya teks polos kini `type="password"`.
+pengguna yang sebelumnya teks polos kini `type="password"`;
+**sinkronisasi otomatis data master GezyLogin SELESAI di 1.12.0**
+(lihat bagian Sinkronisasi otomatis).
 
 ## SSO GezyLogin (1.1.0)
 
@@ -154,6 +156,42 @@ Tanpa `GEZYLOGIN_CLIENT_SECRET`, halaman Sinkronisasi menampilkan
 status belum dikonfigurasi beserta petunjuk di atas. Seed GezyLogin
 tidak menimpa `client_type`/`client_secret` klien, jadi konfigurasi
 confidential aman dari `bun seed.ts` berikutnya.
+
+## Sinkronisasi otomatis (1.12.0)
+
+Sesudah sinkronisasi manual berhasil pernah terjadi, data master
+ditarik sendiri dari GezyLogin tanpa menunggu admin menekan
+**Sinkronkan Sekarang**: ketukan webhook pusat ke
+`POST /api/directory-sync/knock` (hanya sinyal — isinya tidak
+dipakai, GezyPiket mengecek `GET /api/directory/version` lalu
+menarik data dengan kredensial sendiri lewat jalur terapkan yang
+sama, termasuk nomor HP untuk WA), cek berkala tiap 15 menit pada
+menit :03/:18/:33/:48 (geseran deterministik khas klien
+`muse-piket`), cek saat aplikasi mulai, dan paksa harian 01.00 WIB.
+Versi pusat yang tidak lebih baru dilewati; Baris Gagal membuat
+status **Sebagian**, versi tidak maju, dan putaran berikutnya
+mencoba lagi. Hasil tiap putaran dilaporkan ke pusat
+(`POST /api/directory/sync-status`) dan tampil di kartu
+**Sinkronisasi Otomatis** halaman Sinkronisasi: mode, versi
+terakhir, cek/sinkron terakhir, status + jumlah gagal, perkiraan
+cek berikutnya. Keadaan tersimpan di `sync_otomatis_state`
+(migrasi 010); riwayat tiap jalan tetap di `sync_runs`.
+
+Gerbang awal: otomatis hanya berjalan sesudah **Sinkronkan
+Sekarang** terapkan berhasil bersih (tanpa Baris Gagal) pernah
+terjadi. Riwayat lama diaudit dari `sync_runs`, jadi instalasi
+yang sudah pernah sinkronisasi manual bersih langsung lolos
+sesudah deploy — tidak perlu sinkronisasi manual ulang, tetapi
+cek otomatis pertama tetap menyinkronkan sekali untuk menetapkan
+versi terakhir. Sebelum lolos statusnya **Menunggu sinkronisasi
+awal manual** dan tidak ada yang diterapkan. Saklar
+**Otomatis/Manual** ada di halaman Sinkronisasi (bawaan Otomatis);
+`GEZYLOGIN_AUTO_SYNC=0` di `.env` mematikan otomatis sepenuhnya.
+`GEZYLOGIN_WEBHOOK_SECRET` boleh kosong (ketukan diterima sebagai
+sinyal); bila diisi, header `X-Gezy-Signature` wajib
+HMAC-SHA256 hex body mentah (boleh berawalan `sha256=`), yang
+salah ditolak 401. Deploy: pull, `bun run migrate` (migrasi 010),
+restart; env di atas opsional.
 
 ## Pengalih aplikasi di header (1.9.0)
 
