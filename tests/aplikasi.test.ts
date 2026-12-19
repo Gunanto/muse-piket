@@ -206,8 +206,8 @@ describe('header pengalih aplikasi', () => {
     expect(html).not.toContain('id="aplikasiBtn"');
   });
 
-  test('versi 1.12.0 di footer', () => {
-    expect(APP_VERSION).toBe('1.12.0');
-    expect(layout('Beranda', guru, '')).toContain('Versi 1.12.0');
+  test('versi 1.13.0 di footer', () => {
+    expect(APP_VERSION).toBe('1.13.0');
+    expect(layout('Beranda', guru, '')).toContain('Versi 1.13.0');
   });
 });

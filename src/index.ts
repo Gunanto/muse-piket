@@ -1338,6 +1338,7 @@ app.get('/absensi', async ({ user, query, set }) => {
   </table></div></div>`;
 
   let daftar = '';
+  let kelasTerbuka = false;
   if (kelasId) {
     try {
       const { sesiId, kelas } = await openDailySession(u, kelasId, tanggal);
@@ -1398,20 +1399,40 @@ app.get('/absensi', async ({ user, query, set }) => {
       const tersimpan = (query as any).tersimpan === '1' && hitungKelas
         ? `<p><span class="pill ok">Tersimpan</span> Kelas ${esc(kelas.nama)} ${esc(tanggal)}: ${hitungKelas.hadir} Hadir · ${hitungKelas.terlambat} Terlambat · ${hitungKelas.sakit} Sakit · ${hitungKelas.izin} Izin · ${hitungKelas.alpa} Alpa · ${hitungKelas.belum} Belum absen.</p>`
         : '';
-      daftar = `<form method="post" action="/absensi/simpan" id="formKelas" onsubmit="return konfirmasiSimpan()">
+      // Layar absensi kelas (1.13.0): formulir kelas mengambil alih
+      // halaman utama di laptop dan menjadi pop-up full layar di
+      // HP/iPad (CSS .absen-layar), dengan bar Simpan+Tutup lengket
+      // di atas dan di bawah. Tutup kembali ke ringkasan tanggal
+      // yang sama; tanda yang belum disimpan diperingatkan dulu.
+      kelasTerbuka = true;
+      const tombolSimpan = bolehKoreksi && tampil.length ? '<button class="btn">Simpan</button>' : '';
+      const tautanTutup = `<a class="btn ghost" href="/absensi?tanggal=${esc(tanggal)}" onclick="return konfirmasiTutup()">Tutup</a>`;
+      const totalKelas = hitungKelas ? hitungKelas.total : rows.length;
+      const belumKelas = hitungKelas ? hitungKelas.belum : rows.filter((r: any) => r.status === 'BELUM_ABSEN').length;
+      const tautanFilter = (f: string, label: string, jumlah: number) =>
+        `<a class="${filter === f ? 'on' : ''}" href="/absensi?kelasId=${kelasId}&tanggal=${esc(tanggal)}&filter=${f}" onclick="return konfirmasiTutup()">${label} (${jumlah})</a>`;
+      daftar = `<div class="absen-layar" role="dialog" aria-label="Absensi kelas ${esc(kelas.nama)}">
+        <form method="post" action="/absensi/simpan" id="formKelas" onsubmit="return konfirmasiSimpan()">
         <input type="hidden" name="sesiId" value="${sesiId}">
-        <h2>Kelas ${esc(kelas.nama)} · ${esc(tanggal)}</h2>
+        <div class="absen-bar atas"><div class="judul">Kelas ${esc(kelas.nama)} · ${esc(tanggal)}</div>${tautanTutup}${tombolSimpan}</div>
+        <div class="absen-isi">
         ${tersimpan}
         ${hitungKelas ? `<p class="muted">${hitungKelas.belum} belum absen · ${hitungKelas.hadir + hitungKelas.terlambat} hadir · ${hitungKelas.sakit} sakit · ${hitungKelas.izin} izin · ${hitungKelas.alpa} alpa, dari ${hitungKelas.total} murid aktif.</p>` : ''}
+        <nav class="subnav" aria-label="Filter murid">${tautanFilter('semua', 'Semua murid', totalKelas)}${tautanFilter('belum', 'Belum absen', belumKelas)}${tautanFilter('tercatat', 'Sudah tercatat', totalKelas - belumKelas)}</nav>
         ${bolehKoreksi
           ? `<p class="muted">Anda guru piket bertugas tanggal ini (atau admin). Tandai <b>H</b> Hadir / <b>S</b> Sakit / <b>I</b> Izin / <b>A</b> Alpa per murid, lalu Simpan sekali untuk sekelas. Murid yang masih Belum Absen tampil terpilih <b>H</b> sebagai bawaan tampilan — <b>belum tersimpan</b> sampai Anda menekan Simpan; ubah dulu yang Sakit/Izin/Alpa. Hasil scan (QR) tampil apa adanya, Terlambat tetap Terlambat.</p>`
           : '<p style="color:var(--warn)">Anda bukan guru piket bertugas tanggal ini — halaman ini lihat saja. Absensi manual dan status akhir hanya oleh guru piket bertugas atau admin. Memindai kartu tetap boleh dari menu Scan.</p>'}
         <div>${baris || '<p class="muted">Tidak ada murid pada filter ini.</p>'}</div>
-        ${bolehKoreksi && tampil.length ? `<p id="ringkasanPilihan" style="margin-top:14px"><b>Akan disimpan (${tampil.length} murid tampil):</b> ${awal.hadir} Hadir · ${awal.terlambat} Terlambat · ${awal.sakit} Sakit · ${awal.izin} Izin · ${awal.alpa} Alpa${belumTampil ? ` — termasuk ${belumTampil} murid Belum Absen yang dinyatakan Hadir bila tidak diubah` : ''}.</p>` : ''}
-        <div class="row" style="margin-top:12px">
-        ${bolehKoreksi && tampil.length ? '<button class="btn">Simpan Absensi Kelas</button>' : ''}
-        <button type="button" class="btn ghost" onclick="window.print()">🖨 Print Rekap Kehadiran</button></div></form>
+        </div>
+        <div class="absen-bar bawah">
+        ${bolehKoreksi && tampil.length ? `<p id="ringkasanPilihan" class="ringkasan-simpan"><b>Akan disimpan (${tampil.length} murid tampil):</b> ${awal.hadir} Hadir · ${awal.terlambat} Terlambat · ${awal.sakit} Sakit · ${awal.izin} Izin · ${awal.alpa} Alpa${belumTampil ? ` — termasuk ${belumTampil} murid Belum Absen yang dinyatakan Hadir bila tidak diubah` : ''}.</p>` : '<span class="ringkasan-simpan"></span>'}
+        <button type="button" class="btn ghost" onclick="window.print()">🖨 Print Rekap</button>${tautanTutup}${tombolSimpan}</div></form>
         <script>
+        document.body.classList.add('absen-terbuka');
+        var pilihanAwal={};
+        document.querySelectorAll('#formKelas input[type=radio]:checked').forEach(function(r){pilihanAwal[r.name]=r.value;});
+        function adaPerubahan(){var berubah=false;document.querySelectorAll('#formKelas input[type=radio]:checked').forEach(function(r){if(pilihanAwal[r.name]!==r.value)berubah=true;});return berubah;}
+        function konfirmasiTutup(){return !adaPerubahan()||confirm('Perubahan tanda H/S/I/A belum disimpan.\\n\\nTutup tanpa menyimpan?');}
         function hitungPilihan(){var h={HADIR:0,TERLAMBAT:0,SAKIT:0,IZIN:0,ALPA:0,belumJadiHadir:0,total:0};
         document.querySelectorAll('#formKelas .murid-absen').forEach(function(baris){var r=baris.querySelector('input[type=radio]:checked');if(!r)return;h.total++;h[r.value]++;if(baris.dataset.belum==='1'&&r.value==='HADIR')h.belumJadiHadir++;});
         return h;}
@@ -1420,7 +1441,7 @@ app.get('/absensi', async ({ user, query, set }) => {
         document.querySelectorAll('#formKelas input[type=radio]').forEach(function(r){r.addEventListener('change',segarkanRingkasan);});
         function konfirmasiSimpan(){var h=hitungPilihan();
         return confirm('Simpan absensi kelas ${esc(kelas.nama)} tanggal ${esc(tanggal)}?\\n\\n'+h.HADIR+' Hadir, '+h.TERLAMBAT+' Terlambat, '+h.SAKIT+' Sakit, '+h.IZIN+' Izin, '+h.ALPA+' Alpa.'+(h.belumJadiHadir?'\\n\\n'+h.belumJadiHadir+' murid yang masih Belum Absen akan dinyatakan Hadir.':'')+'\\n\\nTekan OK untuk menyimpan.');}
-        </script>`;
+        </script></div>`;
     } catch {
       daftar = '<p style="color:var(--bad)">Kelas tidak ditemukan.</p>';
     }
@@ -1428,7 +1449,10 @@ app.get('/absensi', async ({ user, query, set }) => {
   const opsiKelas = kelasList
     .map((k: any) => `<option value="${k.id}" ${k.id === kelasId ? 'selected' : ''}>${esc(k.nama)}</option>`)
     .join('');
-  const body = `<h1>Absensi Siswa</h1>
+  // Kelas terbuka: layar absensi kelas saja (1.13.0) — form pilih
+  // kelas dan ringkasan semua kelas tidak ikut dirender, guru
+  // langsung mengabsen; Tutup kembali ke halaman ringkasan ini.
+  const body = kelasTerbuka ? daftar : `<h1>Absensi Siswa</h1>
   <div class="card"><form method="get" action="/absensi"><div class="row">
   <div><label>Kelas</label><select name="kelasId">${opsiKelas}</select></div>
   <div><label>Tanggal</label><input type="date" name="tanggal" value="${esc(tanggal)}"></div>

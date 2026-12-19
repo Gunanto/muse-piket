@@ -6,7 +6,7 @@ import { namaSekolahTampil, teksFooterTampil } from './sekolah';
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.12.0';
+export const APP_VERSION = '1.13.0';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -111,6 +111,24 @@ th{color:var(--muted);font-size:13px}
 #flash{border-radius:14px;padding:18px;text-align:center;font-size:20px;font-weight:700;margin:12px 0;display:none}
 .kartu{border:1px solid var(--line);border-radius:10px;padding:10px;width:85mm;min-height:55mm;background:#fff;color:#111;display:inline-block;margin:6px;vertical-align:top}
 .kartu img{width:80px;height:80px}.kartu b{font-size:15px}
+/* Layar absensi kelas (1.13.0): begitu kelas dipilih, formulir kelas
+   mengambil alih halaman utama di laptop; di HP/iPad (<=1024px) ia
+   menjadi pop-up full layar di atas sidebar/bar bawah, gulir hanya di
+   dalamnya. Bar Simpan+Tutup lengket di atas dan di bawah supaya guru
+   tidak perlu menggulir melewati ringkasan semua kelas. */
+.absen-layar{background:var(--card);border:1px solid var(--line);border-radius:14px}
+.absen-bar{position:sticky;z-index:5;display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--card);padding:12px 16px}
+.absen-bar.atas{top:61px;border-bottom:1px solid var(--line);border-radius:14px 14px 0 0}
+.absen-bar.bawah{bottom:0;border-top:1px solid var(--line);border-radius:0 0 14px 14px}
+.absen-bar .judul{flex:1;min-width:160px;font-size:17px;font-weight:700}
+.absen-bar .ringkasan-simpan{flex:1;min-width:200px;margin:0;font-size:14px}
+.absen-isi{padding:12px 16px 16px}
+@media(max-width:1024px){
+.absen-layar{position:fixed;inset:0;z-index:40;border:0;border-radius:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.absen-bar.atas{top:0;border-radius:0;padding-top:calc(12px + env(safe-area-inset-top))}
+.absen-bar.bawah{border-radius:0;padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+body.absen-terbuka{overflow:hidden}}
+@media print{.absen-layar{position:static;overflow:visible;border:0}.absen-bar{display:none!important}}
 .footer{max-width:960px;margin:8px auto 24px;padding:12px 16px;border-top:1px solid var(--line);color:var(--muted);font-size:13px;text-align:center;line-height:1.6}
 .footer b{color:var(--text)}
 @media(max-width:640px){.wrap{padding:10px}td,th{font-size:14px}

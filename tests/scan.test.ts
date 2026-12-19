@@ -422,4 +422,34 @@ describe('impor CSV, rekap, admin', () => {
       "UPDATE pengaturan SET nilai = '10' WHERE kunci = 'batas_terlambat_menit'",
     );
   });
+
+  test('layar absensi kelas (1.13.0): pop-up/halaman penuh, Simpan+Tutup atas-bawah, tanpa ringkasan', async () => {
+    const r = await app.handle(new Request(
+      `http://localhost/absensi?kelasId=${kelasId}&tanggal=${tgl}&filter=semua`,
+      { headers: { Cookie: adminCookie } },
+    ));
+    expect(r.status).toBe(200);
+    const teks = await r.text();
+    expect(teks).toContain('class="absen-layar"');
+    expect(teks).toContain('class="absen-bar atas"');
+    expect(teks).toContain('class="absen-bar bawah"');
+    // Simpan dan Tutup masing-masing dua: bar atas + bar bawah.
+    expect(teks.split('<button class="btn">Simpan</button>').length - 1).toBe(2);
+    expect(teks.split(`href="/absensi?tanggal=${tgl}"`).length - 1).toBe(2);
+    expect(teks).toContain('konfirmasiTutup()');
+    // Ringkasan semua kelas tidak ikut dirender saat kelas terbuka.
+    expect(teks).not.toContain('Belum absen hari ini — semua kelas');
+    // Filter di dalam layar absensi, dengan jumlahnya.
+    expect(teks).toContain('Semua murid (');
+    expect(teks).toContain('Belum absen (');
+    expect(teks).toContain('Sudah tercatat (');
+    // Tanpa kelasId: halaman ringkasan seperti semula.
+    const ringkas = await app.handle(new Request(
+      `http://localhost/absensi?tanggal=${tgl}`,
+      { headers: { Cookie: adminCookie } },
+    ));
+    const teksRingkas = await ringkas.text();
+    expect(teksRingkas).toContain('Belum absen hari ini — semua kelas');
+    expect(teksRingkas).not.toContain('class="absen-layar"');
+  });
 });
