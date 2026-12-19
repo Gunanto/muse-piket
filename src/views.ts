@@ -6,7 +6,7 @@ import { namaSekolahTampil, teksFooterTampil } from './sekolah';
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.14.0';
+export const APP_VERSION = '1.15.0';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}

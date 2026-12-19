@@ -55,7 +55,7 @@ import { randomBytes } from 'node:crypto';
 import { q, q1, type Row } from './db';
 import { hashPassword, logAktivitas } from './auth';
 import { ssoConfig, type PeranLokal } from './sso';
-import { parseNamaSekolahPusat, parseTeksFooterPusat, terapkanNamaSekolahPusat } from './sekolah';
+import { parseNamaSekolahPusat, parseTeksFooterPusat, parseKelolaMasterLokalPusat, terapkanNamaSekolahPusat } from './sekolah';
 
 // ---------------------------------------------------------------------------
 // Konfigurasi
@@ -729,13 +729,18 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
       const dataSekolah = await directoryGet(cfg, token, '/api/directory/school', fetchFn);
       const namaPusat = parseNamaSekolahPusat(dataSekolah);
       const footerPusat = parseTeksFooterPusat(dataSekolah);
-      if (!namaPusat && !footerPusat) {
+      // Saklar kelola pengguna & kelas lokal (1.15.0) ikut respons
+      // yang sama; sinkronisasi yang diketuk perubahan saklar di
+      // pusat menyegarkannya di sini.
+      const kelolaPusat = parseKelolaMasterLokalPusat(dataSekolah);
+      if (!namaPusat && !footerPusat && kelolaPusat === null) {
         catatan.push('Nama sekolah + teks footer pusat kosong/tidak dikenal dari GezyLogin; nilai terakhir tersimpan (atau bawaan) tetap tampil.');
       } else if (write) {
         const hasil = await terapkanNamaSekolahPusat(dataSekolah);
         const bagian = [
           namaPusat ? `Nama sekolah pusat: ${namaPusat} — kini tampil di sidebar/header/login dan teks WA` : null,
           footerPusat ? `Teks footer pusat: ${footerPusat} — kini baris pertama footer` : null,
+          kelolaPusat !== null ? `Kelola pengguna & kelas lokal: ${kelolaPusat ? 'Aktif' : 'Baca-saja (menu Pengguna/Kelas hanya daftar; pengelolaan lewat GezyLogin)'}` : null,
         ].filter(Boolean).join('. ');
         catatan.push(
           bagian +
@@ -746,6 +751,7 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
         const bagian = [
           namaPusat ? `Nama sekolah pusat: ${namaPusat}` : null,
           footerPusat ? `Teks footer pusat: ${footerPusat}` : null,
+          kelolaPusat !== null ? `Kelola pengguna & kelas lokal: ${kelolaPusat ? 'Aktif' : 'Baca-saja'}` : null,
         ].filter(Boolean).join('. ');
         catatan.push(`${bagian} (simulasi: belum disimpan; jalankan Sinkronkan Sekarang untuk menyimpannya sebagai tampilan).`);
       }

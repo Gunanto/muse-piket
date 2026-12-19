@@ -22,6 +22,7 @@ import {
 } from './sync-otomatis';
 import {
   namaSekolahTampil, teksFooterTampil, muatNamaSekolahTersimpan, segarkanNamaSekolahPusat,
+  kelolaMasterLokalAktif,
   SEGAR_BERHASIL_MS,
 } from './sekolah';
 import {
@@ -1127,6 +1128,10 @@ app.get('/api/anak/:muridId/kehadiran', async ({ user, params, query }) => {
 app.post('/api/murid/import', async ({ user, body }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN') return errJson('Hanya admin', 403);
+  // Saklar baca-saja pusat (1.15.0) berlaku juga untuk impor API.
+  if (!kelolaMasterLokalAktif()) {
+    return errJson('Kelola pengguna & kelas lokal sedang baca-saja dari GezyLogin; impor murid manual ditolak. Kelola data master di Panel Admin GezyLogin, lalu sinkronkan.', 403);
+  }
   // Menerima JSON { csv } (lama), form tempel, dan multipart unggah
   // berkas CSV (field "berkas") — aturan unggah sama semua impor.
   const ambil = await csvDariForm(body as any);
@@ -2566,6 +2571,30 @@ function adminHalaman(title: string, u: User, aktif: string, isi: string): Respo
   });
 }
 
+// Saklar kelola pengguna & kelas lokal (1.15.0): diatur superadmin
+// di Panel Admin GezyLogin > Klien Aplikasi, dibaca GezyPiket dari
+// pusat lewat cache src/sekolah.ts. Baca-saja -> menu Pengguna/Kelas
+// tetap daftar, form tambah/impor disembunyikan dan POST-nya
+// ditolak server. Menu lain (Jadwal Piket, Pengaturan absensi,
+// Tautan SSO, Sinkronisasi) tidak disentuh saklar ini.
+function bannerBacaSajaMaster(): string {
+  if (kelolaMasterLokalAktif()) return '';
+  const panelPusat = `${ssoConfig().baseUrl}/admin`;
+  return `<div class="card"><h2>Baca-saja dari GezyLogin</h2>
+  <p class="muted">Kelola pengguna &amp; kelas lokal sedang <b>baca-saja</b>: daftar di bawah hanya untuk dilihat. Tambah pengguna, impor murid, dan tambah kelas manual dimatikan — data master dikelola di <a href="${esc(panelPusat)}">Panel Admin GezyLogin</a> lalu disinkronkan ke sini. Saklarnya diubah superadmin di Panel Admin GezyLogin &gt; Klien Aplikasi.</p></div>`;
+}
+
+/** Penolakan POST kelola master lokal saat baca-saja; null bila aktif. */
+function tolakBacaSajaMaster(u: User): Response | null {
+  if (kelolaMasterLokalAktif()) return null;
+  const panelPusat = `${ssoConfig().baseUrl}/admin`;
+  return new Response(
+    layout('Baca-saja', u, `<h1>Baca-saja dari GezyLogin</h1>
+    <div class="card"><p>Kelola pengguna &amp; kelas lokal sedang <b>baca-saja</b>, jadi perubahan manual ditolak. Kelola data master di <a href="${esc(panelPusat)}">Panel Admin GezyLogin</a>, lalu sinkronkan ke GezyPiket.</p></div>`),
+    { status: 403, headers: { 'Content-Type': 'text/html; charset=utf-8' } },
+  );
+}
+
 function kartuPesan(pesan: string, galat: string): string {
   return `${pesan ? `<div class="card"><p style="color:var(--ok)">${esc(pesan)}</p></div>` : ''}${galat ? `<div class="card"><p style="color:var(--bad)">${esc(galat)}</p></div>` : ''}`;
 }
@@ -2607,7 +2636,7 @@ app.get('/admin', async ({ user }) => {
   };
   const body = `<h1>Admin</h1>${adminSubnav('')}
   <div class="kisi-admin">${ADMIN_SUBMENU.map(
-    (m) => `<div class="card"><h2>${m.label}</h2><p class="muted">${m.keterangan}</p>
+    (m) => `<div class="card"><h2>${m.label}</h2><p class="muted">${m.keterangan}${!kelolaMasterLokalAktif() && (m.kunci === 'pengguna' || m.kunci === 'kelas') ? ' <b>Baca-saja dari GezyLogin.</b>' : ''}</p>
     ${ringkasan[m.kunci] ? `<p><span class="pill">${esc(ringkasan[m.kunci])}</span></p>` : ''}
     <a class="btn" href="${m.href}">Buka ${m.label}</a></div>`,
   ).join('')}</div>`;
@@ -2720,9 +2749,11 @@ async function halamanPengguna(
   const perPeran = ['ADMIN', 'GURU', 'MURID', 'ORTU']
     .map((p) => `${p} ${users.filter((x: any) => x.peran === p).length}`)
     .join(' · ');
+  const kelolaAktif = kelolaMasterLokalAktif();
   const isi = `${kartuPesan(opts.pesan ?? '', opts.galat ?? '')}
   ${opts.laporan ? laporanImporHtml('Laporan Impor Murid', opts.laporan) : ''}
-  <div class="card"><h2>Tambah pengguna</h2><form method="post" action="/admin/pengguna"><div class="row">
+  ${bannerBacaSajaMaster()}
+  ${kelolaAktif ? `<div class="card"><h2>Tambah pengguna</h2><form method="post" action="/admin/pengguna"><div class="row">
   <input name="username" placeholder="Username" required><input name="nama" placeholder="Nama" required>
   <select name="peran"><option>ADMIN</option><option>GURU</option><option>MURID</option><option>ORTU</option></select>
   ${fieldSandi('name="password" placeholder="Kata sandi awal" autocomplete="new-password" required')}</div><button class="btn" style="margin-top:10px">Tambah pengguna</button></form>
@@ -2736,7 +2767,7 @@ async function halamanPengguna(
   <input type="file" name="berkas" accept=".csv,.txt,text/csv,text/plain">
   <label>atau tempel CSV murid di sini</label>
   <textarea name="csv" rows="6" placeholder="nis,nama,kelas,L/P&#10;133843832,ALIF NUR HIDAYAT,VII-6,L"></textarea>
-  <button class="btn" style="margin-top:10px">Impor Murid</button></form></div>
+  <button class="btn" style="margin-top:10px">Impor Murid</button></form></div>` : ''}
   <div class="card"><h2>Pengguna (${users.length})</h2><p class="muted">${esc(perPeran)}</p>
   <p class="muted">Nomor HP tampil tersamar dan berasal dari GezyLogin pusat lewat Sinkronisasi (untuk WA Perlu Dihubungi); betulkan nomornya di pusat, bukan di sini.</p>
   <div class="tabel-gulir"><table>${users.map((x: any) => `<tr><td>${esc(x.nama)}<br><span class="muted">${esc(x.username)} · ${esc(x.peran)} · ${x.phone ? 'HP ' + esc(samarkanNomor(x.phone)) : 'HP belum ada di pusat'}</span></td><td>${x.aktif ? 'Aktif' : 'Nonaktif'}</td></tr>`).join('')}</table></div></div>`;
@@ -2746,6 +2777,7 @@ async function halamanPengguna(
 app.get('/admin/pengguna', async ({ user, query }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  segarkanNamaSekolahDiLatar();
   return halamanPengguna(u, {
     pesan: String((query as any).pesan || ''),
     galat: String((query as any).galat || ''),
@@ -2757,6 +2789,7 @@ app.get('/admin/pengguna', async ({ user, query }) => {
 app.get('/admin/kelas', async ({ user, query }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  segarkanNamaSekolahDiLatar();
   const kelas = await q<Row>(
     `SELECT k.*, u.nama AS wali_nama,
        (SELECT COUNT(*) FROM murid m WHERE m.kelas_id = k.id AND m.aktif = 1) AS jumlah_murid
@@ -2764,9 +2797,10 @@ app.get('/admin/kelas', async ({ user, query }) => {
      ORDER BY k.nama`,
   );
   const isi = `${kartuPesan(String((query as any).pesan || ''), String((query as any).galat || ''))}
-  <div class="card"><h2>Tambah kelas</h2>
+  ${bannerBacaSajaMaster()}
+  ${kelolaMasterLokalAktif() ? `<div class="card"><h2>Tambah kelas</h2>
   <p class="muted">Kelas sebaiknya datang dari Sinkronisasi GezyLogin; tambah manual hanya untuk kelas lokal khusus.</p>
-  <form method="post" action="/admin/kelas"><div class="row"><input name="nama" placeholder="Nama kelas, mis. VII-6" required><input name="tahun_ajaran" value="2026/2027"></div><button class="btn" style="margin-top:10px">Tambah kelas</button></form></div>
+  <form method="post" action="/admin/kelas"><div class="row"><input name="nama" placeholder="Nama kelas, mis. VII-6" required><input name="tahun_ajaran" value="2026/2027"></div><button class="btn" style="margin-top:10px">Tambah kelas</button></form></div>` : ''}
   <div class="card"><h2>Daftar kelas (${kelas.length})</h2>
   ${kelas.length
     ? `<div class="tabel-gulir"><table><tr><th>Kelas</th><th>Tahun ajaran</th><th>Semester</th><th>Wali kelas</th><th>Murid aktif</th></tr>
@@ -3147,6 +3181,8 @@ app.post('/admin/tautan-sso/hapus', async ({ user, body, set }) => {
 app.post('/admin/kelas', async ({ user, body, set }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const tolak = tolakBacaSajaMaster(u);
+  if (tolak) return tolak;
   await q('INSERT INTO kelas (nama, tahun_ajaran) VALUES (?, ?)', [(body as any).nama, (body as any).tahun_ajaran || '2026/2027']);
   set.headers.location = `/admin/kelas?pesan=${encodeURIComponent(`Kelas ${(body as any).nama} ditambahkan.`)}`;
   set.status = 302;
@@ -3156,6 +3192,8 @@ app.post('/admin/kelas', async ({ user, body, set }) => {
 app.post('/admin/pengguna', async ({ user, body, set }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const tolak = tolakBacaSajaMaster(u);
+  if (tolak) return tolak;
   const b = body as any;
   await q('INSERT INTO users (username, password_hash, nama, peran, harus_ganti_sandi) VALUES (?, ?, ?, ?, 1)', [b.username, await hashPassword(b.password), b.nama, b.peran]);
   set.headers.location = `/admin/pengguna?pesan=${encodeURIComponent(`Pengguna ${b.nama} (${b.username}) ditambahkan.`)}`;
@@ -3311,6 +3349,8 @@ app.post('/admin/pengaturan', async ({ user, body, set }) => {
 app.post('/admin/import', async ({ user, body }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const tolak = tolakBacaSajaMaster(u);
+  if (tolak) return tolak;
   const ambil = await csvDariForm(body as any);
   if ('galat' in ambil) return halamanPengguna(u, { galat: ambil.galat });
   const laporan = await imporMurid(ambil.csv, { userId: u.id });

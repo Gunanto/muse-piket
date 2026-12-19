@@ -5,6 +5,8 @@ import {
   TEKS_FOOTER_BAWAAN,
   parseNamaSekolahPusat,
   parseTeksFooterPusat,
+  parseKelolaMasterLokalPusat,
+  kelolaMasterLokalAktif,
   namaSekolahTampil,
   teksFooterTampil,
   muatNamaSekolahTersimpan,
@@ -74,7 +76,7 @@ describe('nama sekolah tampil + cache persisten', () => {
     expect(layout('Beranda', guru, '')).toContain(
       `<footer class="footer"><div>© 2026 GezyTech App · Dikembangkan oleh PakGun</div><div>Versi ${APP_VERSION}</div></footer>`,
     );
-    expect(APP_VERSION).toBe('1.14.0');
+    expect(APP_VERSION).toBe('1.15.0');
   });
 
   test('nama + footer pusat tampil di sidebar/header/login/footer (ter-escape)', async () => {
@@ -90,9 +92,9 @@ describe('nama sekolah tampil + cache persisten', () => {
     expect(loginPage()).toContain('SMP &lt;Pusat&gt; Uji — masuk dengan akun GezyLogin');
     // Baris pertama footer dari pusat; baris Versi tetap versi aplikasi.
     expect(html).toContain(
-      '<footer class="footer"><div>© 2027 &lt;Gezy&gt; Uji</div><div>Versi 1.14.0</div></footer>',
+      '<footer class="footer"><div>© 2027 &lt;Gezy&gt; Uji</div><div>Versi 1.15.0</div></footer>',
     );
-    expect(loginPage()).toContain('<div>© 2027 &lt;Gezy&gt; Uji</div><div>Versi 1.14.0</div>');
+    expect(loginPage()).toContain('<div>© 2027 &lt;Gezy&gt; Uji</div><div>Versi 1.15.0</div>');
     expect(html).not.toContain('SMP <Pusat>');
     expect(html).not.toContain('<Gezy>');
   });
@@ -105,7 +107,9 @@ describe('nama sekolah tampil + cache persisten', () => {
     );
     expect(hasil).toEqual({
       nama: 'SMP Pusat Uji', footer: '© 2026 Footer Uji',
-      diperbarui: true, footerDiperbarui: true, tersimpan: true,
+      kelolaMasterLokal: true,
+      diperbarui: true, footerDiperbarui: true, kelolaDiperbarui: false,
+      tersimpan: true,
     });
     expect(JSON.parse(nilai()!)).toEqual({
       name: 'SMP Pusat Uji', footer_text: '© 2026 Footer Uji', fetched_at: 123_456,
@@ -142,7 +146,9 @@ describe('nama sekolah tampil + cache persisten', () => {
     );
     expect(hasil).toEqual({
       nama: 'SMP Memori', footer: '© Footer Memori',
-      diperbarui: true, footerDiperbarui: true, tersimpan: false,
+      kelolaMasterLokal: true,
+      diperbarui: true, footerDiperbarui: true, kelolaDiperbarui: false,
+      tersimpan: false,
     });
     expect(namaSekolahTampil()).toBe('SMP Memori');
     expect(teksFooterTampil()).toBe('© Footer Memori');
@@ -276,5 +282,74 @@ describe('sumber nama sekolah per permukaan', () => {
     const views = readFileSync(new URL('../src/views.ts', import.meta.url), 'utf8');
     expect(views).toContain('${esc(teksFooterTampil())}</div><div>Versi ${APP_VERSION}');
     expect(views).not.toContain('Dikembangkan oleh <b>PakGun</b>');
+  });
+});
+
+// Saklar kelola pengguna & kelas lokal (1.15.0): diatur superadmin
+// di GezyLogin, dibaca dari respons school/apps yang sama.
+describe('saklar kelola master lokal (1.15.0)', () => {
+  beforeEach(() => { resetNamaSekolahUntukTes(); resetCacheAplikasi(); });
+  afterEach(() => { resetNamaSekolahUntukTes(); resetCacheAplikasi(); });
+
+  test('parse kedua bentuk kontrak; field hilang -> null', () => {
+    expect(parseKelolaMasterLokalPusat({ name: 'SMP', local_master_management: false })).toBe(false);
+    expect(parseKelolaMasterLokalPusat({ school: { name: 'SMP', local_master_management: true } })).toBe(true);
+    expect(parseKelolaMasterLokalPusat({ local_master_management: 0 })).toBe(false);
+    expect(parseKelolaMasterLokalPusat({ local_master_management: 1 })).toBe(true);
+    for (const data of [null, undefined, {}, { name: 'SMP' }, { school: {} },
+      { local_master_management: 'ya' }, 'teks']) {
+      expect(parseKelolaMasterLokalPusat(data)).toBeNull();
+    }
+  });
+
+  test('belum pernah tahu -> Aktif; pusat bilang false -> Baca-saja + tersimpan', async () => {
+    expect(kelolaMasterLokalAktif()).toBe(true);
+    const { penyimpan, nilai } = penyimpanPalsu();
+    const hasil = await terapkanNamaSekolahPusat(
+      { name: 'SMP Pusat Uji', local_master_management: false },
+      { penyimpan, sekarang: 123456 },
+    );
+    expect(hasil.kelolaMasterLokal).toBe(false);
+    expect(hasil.kelolaDiperbarui).toBe(true);
+    expect(kelolaMasterLokalAktif()).toBe(false);
+    expect(JSON.parse(nilai()!).local_master_management).toBe(false);
+    // Restart: cache persisten memulihkan keadaan baca-saja.
+    resetNamaSekolahUntukTes();
+    expect(kelolaMasterLokalAktif()).toBe(true);
+    await muatNamaSekolahTersimpan(penyimpan);
+    expect(kelolaMasterLokalAktif()).toBe(false);
+  });
+
+  test('respons tanpa field saklar tidak menimpa keadaan terakhir', async () => {
+    const { penyimpan } = penyimpanPalsu();
+    await terapkanNamaSekolahPusat(
+      { name: 'SMP Pusat Uji', local_master_management: false },
+      { penyimpan, sekarang: 1000 },
+    );
+    expect(kelolaMasterLokalAktif()).toBe(false);
+    // GezyLogin lama / respons parsial: nama berubah, saklar tetap.
+    const hasil = await terapkanNamaSekolahPusat(
+      { name: 'SMP Nama Baru' },
+      { penyimpan, sekarang: 2000 },
+    );
+    expect(hasil.kelolaDiperbarui).toBe(false);
+    expect(kelolaMasterLokalAktif()).toBe(false);
+    // Dinyalakan lagi dari pusat -> Aktif lagi.
+    await terapkanNamaSekolahPusat(
+      { name: 'SMP Nama Baru', local_master_management: true },
+      { penyimpan, sekarang: 3000 },
+    );
+    expect(kelolaMasterLokalAktif()).toBe(true);
+  });
+
+  test('penjaga POST baca-saja terpasang di rute kelola manual', () => {
+    const index = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
+    // Tiga rute form admin memakai penjaga yang sama.
+    expect(index.match(/const tolak = tolakBacaSajaMaster\(u\);/g)).toHaveLength(3);
+    // Impor API murid juga ditolak saat baca-saja.
+    expect(index).toContain("app.post('/api/murid/import'");
+    expect(index).toContain('impor murid manual ditolak');
+    // Form tambah/impor hanya dirender saat saklar aktif.
+    expect(index).toContain('bannerBacaSajaMaster()');
   });
 });
