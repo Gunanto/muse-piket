@@ -8,7 +8,7 @@ import { newQrToken, tokenHash, qrDataUrl } from './qr';
 import { layout, loginPage, dashboardPage, fieldSandi } from './views';
 import {
   ssoConfig, authorizeUrl, newSsoState, newCodeVerifier, pkceChallenge,
-  stateCocok, parseUserinfo, decideSsoLink, peranCocok,
+  stateCocok, parseUserinfo, decideSsoLink, peranCocok, peranSelarasTertaut,
 } from './sso';
 import {
   directoryConfig, syncConfigured, startSync, listSyncRuns, getRunningRun,
@@ -775,6 +775,23 @@ app.get('/auth/callback', async ({ query, cookie, set }) => {
     await logAktivitas(u.id, 'taut_sso', 'users', u.id, null, { username: identitas.username });
   }
   await q('DELETE FROM sso_tautan_pending WHERE gezylogin_sub = ?', [identitas.sub]);
+  // Penyelarasan peran pengguna yang sudah tertaut (1.14.0): naik
+  // GURU->ADMIN bila pusat kini mengirim admin efektif (app_admin
+  // berlingkup GezyPiket / admin pusat), turun ADMIN->GURU bila
+  // lingkup/peran itu dicabut — penurunan mencabut sesi lokal lain
+  // supaya hak admin lama tidak hidup terus. Akun yang baru
+  // ditautkan pada login ini tidak diubah perannya di sini.
+  if (keputusan.jenis === 'masuk-tertaut') {
+    const peranBaru = peranSelarasTertaut(u.peran, identitas.roles);
+    if (peranBaru) {
+      await q('UPDATE users SET peran = ? WHERE id = ?', [peranBaru, u.id]);
+      if (peranBaru === 'GURU') await q('DELETE FROM sessions WHERE user_id = ?', [u.id]);
+      await logAktivitas(u.id, 'peran_sso_selaras', 'users', u.id, null, {
+        username: identitas.username, dari: u.peran, ke: peranBaru, roles: identitas.roles,
+      });
+      u.peran = peranBaru;
+    }
+  }
   const token = await createSession(u.id);
   await q('UPDATE users SET terakhir_login = NOW() WHERE id = ?', [u.id]);
   await logAktivitas(u.id, 'login_sso', 'users', u.id, null, { username: identitas.username });

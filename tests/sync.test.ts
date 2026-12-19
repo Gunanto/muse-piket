@@ -4,6 +4,7 @@ import {
   nisMatchKeys,
   matchMuridLocal,
   peranStafDariRoles,
+  transisiPeranSinkron,
   directoryConfig,
   syncConfigured,
 } from '../src/sync';
@@ -115,5 +116,28 @@ describe('directoryConfig', () => {
     expect(cfg.baseUrl).toBe('https://sso.pakgun.web.id');
     expect(cfg.clientId).toBe('muse-piket');
     expect(cfg.clientSecret).toBe('');
+  });
+});
+
+// Transisi peran sinkronisasi (1.14.0): hanya pengguna tertaut pusat,
+// hanya ADMIN<->GURU (penempatan/pencabutan app_admin berlingkup).
+describe('transisiPeranSinkron', () => {
+  test('tertaut pusat: naik dan turun ADMIN<->GURU boleh', () => {
+    expect(transisiPeranSinkron('GURU', 'ADMIN', true)).toBe(true);
+    expect(transisiPeranSinkron('ADMIN', 'GURU', true)).toBe(true);
+  });
+  test('tidak tertaut pusat (admin lokal murni): tidak boleh diambil alih', () => {
+    expect(transisiPeranSinkron('GURU', 'ADMIN', false)).toBe(false);
+    expect(transisiPeranSinkron('ADMIN', 'GURU', false)).toBe(false);
+  });
+  test('peran sama atau di luar staf: bukan transisi', () => {
+    expect(transisiPeranSinkron('GURU', 'GURU', true)).toBe(false);
+    expect(transisiPeranSinkron('MURID', 'GURU', true)).toBe(false);
+    expect(transisiPeranSinkron('GURU', 'MURID', true)).toBe(false);
+    expect(transisiPeranSinkron('ORTU', 'ADMIN', true)).toBe(false);
+  });
+  test('peran efektif pusat: app_admin berlingkup tiba sebagai admin', () => {
+    expect(peranStafDariRoles(['guru', 'app_admin', 'admin'])).toBe('ADMIN');
+    expect(peranStafDariRoles(['app_admin', 'admin'])).toBe('ADMIN');
   });
 });

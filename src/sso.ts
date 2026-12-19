@@ -44,13 +44,32 @@ export function peranLokalDariRoles(roles: string[]): PeranLokal[] {
     else if (r === 'guru') hasil.add('GURU');
     else if (r === 'murid') hasil.add('MURID');
     else if (r === 'ortu') hasil.add('ORTU');
-    // Peran lain (mis. app_admin) tidak memberi peran lokal apa pun.
+    // Peran lain tidak memberi peran lokal apa pun. app_admin pun
+    // tidak: sejak GezyLogin 1.46.0 pusat mengirim "admin" efektif
+    // untuk app_admin yang berlingkup aplikasi ini, jadi admin
+    // titipan itu tiba di sini sebagai admin biasa.
   }
   return [...hasil];
 }
 
 export function peranCocok(peranLokal: string, roles: string[]): boolean {
   return peranLokalDariRoles(roles).includes(peranLokal as PeranLokal);
+}
+
+/**
+ * Penyelarasan peran pengguna yang SUDAH tertaut (1.14.0): peran
+ * lokal mengikuti peran efektif pusat untuk aplikasi ini — guru yang
+ * ditempatkan superadmin sebagai app_admin berlingkup GezyPiket
+ * naik ADMIN saat login SSO, dan turun lagi ke GURU sesudah
+ * lingkupnya dicabut. Mengembalikan peran baru bila harus berubah,
+ * null bila tetap. Hanya transisi ADMIN<->GURU; peran lain dan
+ * akun belum tertaut tidak disentuh (keputusan tautan di bawah).
+ */
+export function peranSelarasTertaut(peranLokal: string, roles: string[]): PeranLokal | null {
+  const adminPusat = roles.includes('admin') || roles.includes('superadmin');
+  if (peranLokal === 'GURU' && adminPusat) return 'ADMIN';
+  if (peranLokal === 'ADMIN' && !adminPusat && roles.includes('guru')) return 'GURU';
+  return null;
 }
 
 export interface PenggunaLokalSso {

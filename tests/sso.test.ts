@@ -1,7 +1,7 @@
 import { describe, test, expect } from 'bun:test';
 import {
   ssoConfig, authorizeUrl, pkceChallenge, newCodeVerifier, newSsoState,
-  stateCocok, parseUserinfo, peranLokalDariRoles, peranCocok, decideSsoLink,
+  stateCocok, parseUserinfo, peranLokalDariRoles, peranCocok, decideSsoLink, peranSelarasTertaut,
   type PenggunaLokalSso,
 } from '../src/sso';
 
@@ -138,5 +138,25 @@ describe('parseUserinfo', () => {
   test('roles bukan array menjadi kosong, nama kosong memakai username', () => {
     expect(parseUserinfo({ sub: '1', username: 'x', roles: 'guru' }))
       .toEqual({ sub: '1', username: 'x', name: 'x', roles: [] });
+  });
+});
+
+// Penyelarasan peran pengguna tertaut (1.14.0): app_admin berlingkup
+// GezyPiket tiba dari pusat sebagai admin efektif.
+describe('peranSelarasTertaut', () => {
+  test('guru tertaut + admin efektif pusat -> naik ADMIN', () => {
+    expect(peranSelarasTertaut('GURU', ['guru', 'app_admin', 'admin'])).toBe('ADMIN');
+    expect(peranSelarasTertaut('GURU', ['superadmin'])).toBe('ADMIN');
+  });
+  test('admin tertaut, lingkup dicabut (tinggal guru) -> turun GURU', () => {
+    expect(peranSelarasTertaut('ADMIN', ['guru', 'app_admin'])).toBe('GURU');
+    expect(peranSelarasTertaut('ADMIN', ['guru'])).toBe('GURU');
+  });
+  test('tetap bila peran sudah selaras atau di luar transisi staf', () => {
+    expect(peranSelarasTertaut('ADMIN', ['guru', 'admin'])).toBeNull();
+    expect(peranSelarasTertaut('GURU', ['guru'])).toBeNull();
+    expect(peranSelarasTertaut('ADMIN', ['app_admin'])).toBeNull(); // tanpa guru: bukan turun diam-diam
+    expect(peranSelarasTertaut('MURID', ['admin'])).toBeNull();
+    expect(peranSelarasTertaut('ORTU', ['guru'])).toBeNull();
   });
 });

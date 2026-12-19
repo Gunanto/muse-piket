@@ -6,7 +6,7 @@ import { namaSekolahTampil, teksFooterTampil } from './sekolah';
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.13.0';
+export const APP_VERSION = '1.14.0';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -111,7 +111,7 @@ th{color:var(--muted);font-size:13px}
 #flash{border-radius:14px;padding:18px;text-align:center;font-size:20px;font-weight:700;margin:12px 0;display:none}
 .kartu{border:1px solid var(--line);border-radius:10px;padding:10px;width:85mm;min-height:55mm;background:#fff;color:#111;display:inline-block;margin:6px;vertical-align:top}
 .kartu img{width:80px;height:80px}.kartu b{font-size:15px}
-/* Layar absensi kelas (1.13.0): begitu kelas dipilih, formulir kelas
+/* Layar absensi kelas (1.14.0): begitu kelas dipilih, formulir kelas
    mengambil alih halaman utama di laptop; di HP/iPad (<=1024px) ia
    menjadi pop-up full layar di atas sidebar/bar bawah, gulir hanya di
    dalamnya. Bar Simpan+Tutup lengket di atas dan di bawah supaya guru

@@ -214,11 +214,37 @@ export function normalizeClassCode(nama: string | null | undefined): string | nu
   return `${tingkat}.${rombel}`;
 }
 
-/** Peran lokal staf dari peran pusat; null bila bukan guru/admin. */
+/**
+ * Peran lokal staf dari peran pusat; null bila bukan guru/admin.
+ * roles dari Directory adalah peran EFEKTIF untuk aplikasi ini
+ * (GezyLogin 1.46.0): app_admin berlingkup GezyPiket tiba sebagai
+ * "admin", app_admin lingkup lain tidak memberi peran apa pun.
+ */
 export function peranStafDariRoles(roles: string[]): PeranLokal | null {
   if (roles.includes('admin') || roles.includes('superadmin')) return 'ADMIN';
   if (roles.includes('guru')) return 'GURU';
   return null;
+}
+
+/**
+ * Bolehkah sinkronisasi mengubah peran baris lokal ini mengikuti
+ * pusat (1.14.0)? Hanya pengguna yang sudah tertaut pusat
+ * (gezylogin_sub cocok) dan hanya transisi ADMIN<->GURU — kenaikan
+ * app_admin berlingkup maupun penurunannya sesudah lingkup dicabut.
+ * Admin lokal murni tanpa tautan pusat dan beda peran lain
+ * (mis. MURID vs GURU) tetap konflik, tidak diambil alih.
+ */
+export function transisiPeranSinkron(
+  peranLokal: string,
+  peranTarget: PeranLokal,
+  tertautPusat: boolean,
+): boolean {
+  return (
+    tertautPusat &&
+    peranLokal !== peranTarget &&
+    (peranLokal === 'ADMIN' || peranLokal === 'GURU') &&
+    (peranTarget === 'ADMIN' || peranTarget === 'GURU')
+  );
 }
 
 /**
@@ -450,7 +476,11 @@ async function upsertUser(
     bump(ctx.counts, grup, 'gagal');
     return null;
   }
-  if (row && row.peran !== peranTarget) {
+  // Beda peran pada baris tertaut pusat khusus transisi ADMIN<->GURU
+  // bukan konflik: itu penempatan/pencabutan app_admin berlingkup
+  // (atau perubahan peran admin pusat) yang memang harus diikuti.
+  const gantiPeran = row ? transisiPeranSinkron(row.peran, peranTarget, row.gezylogin_sub === sub) : false;
+  if (row && row.peran !== peranTarget && !gantiPeran) {
     ctx.errors.push({
       entitas: grup, kunci: profile.username,
       pesan: `Username ${profile.username} di GezyPiket berperan ${row.peran}, sedangkan di pusat berperan ${profile.roles.join(', ') || '—'}. Tidak diambil alih — betulkan peran di salah satu sisi.`,
@@ -505,6 +535,7 @@ async function upsertUser(
     row.aktif !== aktifBaru ||
     row.gezylogin_sub !== sub ||
     row.username !== usernameBaru ||
+    row.peran !== peranTarget ||
     (row.phone ?? null) !== phoneBaru ||
     (row.jenis_kelamin ?? null) !== jkBaru;
   if (!berubah) {
@@ -513,17 +544,21 @@ async function upsertUser(
   }
   await updateRow(
     ctx,
-    'UPDATE users SET nama = ?, aktif = ?, gezylogin_sub = ?, username = ?, phone = ?, jenis_kelamin = ? WHERE id = ?',
-    [profile.name, aktifBaru, sub, usernameBaru, phoneBaru, jkBaru, row.id],
+    'UPDATE users SET nama = ?, aktif = ?, gezylogin_sub = ?, username = ?, peran = ?, phone = ?, jenis_kelamin = ? WHERE id = ?',
+    [profile.name, aktifBaru, sub, usernameBaru, peranTarget, phoneBaru, jkBaru, row.id],
   );
   const wasAktif = row.aktif;
+  const turunDariAdmin = row.peran === 'ADMIN' && peranTarget === 'GURU';
   row.nama = profile.name;
   row.aktif = aktifBaru;
   row.gezylogin_sub = sub;
   row.username = usernameBaru;
+  row.peran = peranTarget;
   row.phone = phoneBaru;
   row.jenis_kelamin = jkBaru;
-  if (wasAktif && !aktifBaru) await revokeSessions(ctx, row.id);
+  // Penurunan dari ADMIN mencabut sesi lokalnya: hak admin tidak
+  // boleh hidup terus di sesi lama sesudah lingkup/peran dicabut.
+  if ((wasAktif && !aktifBaru) || turunDariAdmin) await revokeSessions(ctx, row.id);
   bump(ctx.counts, grup, 'diperbarui');
   return row;
 }
