@@ -4,7 +4,6 @@ import mysql from 'mysql2/promise';
 import { app } from '../src/index';
 import { hashPassword } from '../src/auth';
 import { newQrToken, tokenHash } from '../src/qr';
-import { pool } from '../src/db';
 
 // Absensi harian per kelas (1.4.0): sesi per kelas per tanggal, scan
 // tanpa memilih jadwal, terlambat dari jam masuk sekolah.
@@ -137,7 +136,10 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await conn?.end();
-  await pool.end();
+  // Pool aplikasi SENGAJA tidak ditutup di sini (1.17.0): pool itu
+  // dipakai bersama berkas tes lain (crud-pengguna-kelas) dan urutan
+  // berkas bun test tidak dijamin — menutupnya di sini membuat tes
+  // sesudahnya gagal "Pool is closed" saat login.
 });
 
 describe('auth', () => {
@@ -211,7 +213,8 @@ describe('sesi harian & scan tanpa jadwal', () => {
     expect(rd.total.hadir).toBe(3);
     expect(rd.total.terlambat).toBe(1);
     expect(rd.total.belum).toBe(3); // 2 di VII-6 + 1 di VII-7
-    expect(rd.perKelas.find((k: any) => k.kelas === 'VII-7').belum).toBe(1);
+    // Label kelas ber-tahun ajaran (1.17.0): kelas kembar terbedakan.
+    expect(rd.perKelas.find((k: any) => k.kelas === 'VII-7 · 2026/2027').belum).toBe(1);
   });
 
   test('scan ganda + clientScanId sama + payload antrean lama diterima aman', async () => {
@@ -332,7 +335,7 @@ describe('koreksi manual guru piket', () => {
     const d: any = await r.json();
     expect(r.status).toBe(200);
     // VII-7 sesinya belum dibuka hari ini: kedua muridnya tetap terdaftar belum.
-    expect(d.belumAbsen.filter((x: any) => x.kelas === 'VII-7')).toHaveLength(2);
+    expect(d.belumAbsen.filter((x: any) => x.kelas === 'VII-7 · 2026/2027')).toHaveLength(2);
     expect(d.belumAbsen.every((x: any) => x.mapel === undefined)).toBe(true);
   });
 });

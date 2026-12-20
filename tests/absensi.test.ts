@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   parseJam, menitDariJam, isTerlambat, wibDariDate, waktuScan, tanggalValid,
-  statusTampilManual, hitungStatusManual,
+  statusTampilManual, hitungStatusManual, labelKelas,
 } from '../src/absensi';
 
 describe('parseJam', () => {
@@ -83,5 +83,31 @@ describe('absensi manual halaman kelas (1.5.0)', () => {
       .toEqual({ hadir: 2, terlambat: 1, sakit: 1, izin: 1, alpa: 1, belum: 1, total: 7 });
     expect(hitungStatusManual([]))
       .toEqual({ hadir: 0, terlambat: 0, sakit: 0, izin: 0, alpa: 0, belum: 0, total: 0 });
+  });
+});
+
+describe('labelKelas ber-tahun/semester (1.17.0)', () => {
+  test('semester hasil sinkronisasi sudah memuat tahun: tidak dobel', () => {
+    expect(labelKelas({ nama: '7.1', tahun_ajaran: '2026/2027', semester: 'Ganjil 2026/2027' }))
+      .toBe('7.1 · Ganjil 2026/2027');
+    expect(labelKelas({ nama: '7.1', tahun_ajaran: '2026/2027', semester: 'Genap 2026/2027' }))
+      .toBe('7.1 · Genap 2026/2027');
+  });
+  test('semester manual tanpa tahun digabung tahun ajaran', () => {
+    expect(labelKelas({ nama: 'VII-6', tahun_ajaran: '2026/2027', semester: 'Ganjil' }))
+      .toBe('VII-6 · Ganjil 2026/2027');
+  });
+  test('hanya tahun / hanya semester / kosong', () => {
+    expect(labelKelas({ nama: 'VII-6', tahun_ajaran: '2026/2027', semester: null }))
+      .toBe('VII-6 · 2026/2027');
+    expect(labelKelas({ nama: 'VII-6', tahun_ajaran: null, semester: 'Genap' }))
+      .toBe('VII-6 · Genap');
+    expect(labelKelas({ nama: 'VII-6', tahun_ajaran: ' ', semester: '' })).toBe('VII-6');
+    expect(labelKelas({ nama: 'VII-6' })).toBe('VII-6');
+  });
+  test('kelas kembar terbedakan labelnya', () => {
+    const ganjil = labelKelas({ nama: '7.1', tahun_ajaran: '2026/2027', semester: 'Ganjil 2026/2027' });
+    const genap = labelKelas({ nama: '7.1', tahun_ajaran: '2026/2027', semester: 'Genap 2026/2027' });
+    expect(ganjil).not.toBe(genap);
   });
 });

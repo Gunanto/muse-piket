@@ -136,6 +136,34 @@ export function hitungStatusManual(statuses: Iterable<string>): HitunganManual {
   return h;
 }
 
+// ---------- Label kelas ber-tahun/semester (1.17.0) ----------
+// Sesudah ganti semester/tahun ajaran ada kelas kembar bernama sama
+// (mis. 7.1 Ganjil dan 7.1 Genap sebagai baris kelas berbeda).
+// Dropdown dan judul yang hanya menampilkan nama membuat keduanya
+// tak terbedakan, jadi label selalu menyertakan semester/tahun
+// ajaran kelas itu. Kolom semester hasil sinkronisasi GezyLogin
+// sudah berbentuk "Ganjil 2026/2027"; isian manual bisa hanya
+// "Ganjil" — keduanya dinormalkan di sini supaya tahun tidak dobel.
+
+export interface KelasBerlabel {
+  nama?: string | null;
+  tahun_ajaran?: string | null;
+  semester?: string | null;
+}
+
+/** "7.1 · Ganjil 2026/2027" — nama kelas + semester/tahun ajarannya. */
+export function labelKelas(k: KelasBerlabel): string {
+  const nama = String(k.nama ?? '').trim();
+  const semester = String(k.semester ?? '').trim();
+  const tahun = String(k.tahun_ajaran ?? '').trim();
+  if (semester && tahun && !semester.includes(tahun)) {
+    return `${nama} · ${semester} ${tahun}`;
+  }
+  if (semester) return `${nama} · ${semester}`;
+  if (tahun) return `${nama} · ${tahun}`;
+  return nama;
+}
+
 /** Tanggal 'YYYY-MM-DD' yang benar-benar ada di kalender. */
 export function tanggalValid(s: string | null | undefined): boolean {
   const m = String(s ?? '').match(/^(\d{4})-(\d{2})-(\d{2})$/);

@@ -26,8 +26,9 @@
     "verify:absensi-harian": "DB_NAME=muse_piket_harian_test bun run scripts/verify-absensi-harian.ts",
     "verify:izin-pulang": "DB_NAME=muse_piket_izin_test bun run scripts/verify-izin-pulang.ts",
     "verify:wa": "DB_NAME=muse_piket_wa_test bun run scripts/verify-wa.ts",
-    "verify:sapaan": "DB_NAME=muse_piket_sapaan_test bun run scripts/verify-sapaan.ts"
+    "verify:sapaan": "DB_NAME=muse_piket_sapaan_test bun run scripts/verify-sapaan.ts",
+    "verify:genap": "DB_NAME=muse_piket_genap_test bun run scripts/verify-genap.ts"
   },
   "type": "module",
-  "version": "1.16.0"
+  "version": "1.17.0"
 }

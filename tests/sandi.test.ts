@@ -88,7 +88,7 @@ describe('CSS + JS toggle di layout', () => {
     expect(html).toContain("b.type='button'");
   });
 
-  test('versi 1.16.0', () => {
-    expect(APP_VERSION).toBe('1.16.0');
+  test('versi 1.17.0', () => {
+    expect(APP_VERSION).toBe('1.17.0');
   });
 });

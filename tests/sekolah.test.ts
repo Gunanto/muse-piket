@@ -76,7 +76,7 @@ describe('nama sekolah tampil + cache persisten', () => {
     expect(layout('Beranda', guru, '')).toContain(
       `<footer class="footer"><div>© 2026 GezyTech App · Dikembangkan oleh PakGun</div><div>Versi ${APP_VERSION}</div></footer>`,
     );
-    expect(APP_VERSION).toBe('1.16.0');
+    expect(APP_VERSION).toBe('1.17.0');
   });
 
   test('nama + footer pusat tampil di sidebar/header/login/footer (ter-escape)', async () => {
@@ -92,9 +92,9 @@ describe('nama sekolah tampil + cache persisten', () => {
     expect(loginPage()).toContain('SMP &lt;Pusat&gt; Uji — masuk dengan akun GezyLogin');
     // Baris pertama footer dari pusat; baris Versi tetap versi aplikasi.
     expect(html).toContain(
-      '<footer class="footer"><div>© 2027 &lt;Gezy&gt; Uji</div><div>Versi 1.16.0</div></footer>',
+      '<footer class="footer"><div>© 2027 &lt;Gezy&gt; Uji</div><div>Versi 1.17.0</div></footer>',
     );
-    expect(loginPage()).toContain('<div>© 2027 &lt;Gezy&gt; Uji</div><div>Versi 1.16.0</div>');
+    expect(loginPage()).toContain('<div>© 2027 &lt;Gezy&gt; Uji</div><div>Versi 1.17.0</div>');
     expect(html).not.toContain('SMP <Pusat>');
     expect(html).not.toContain('<Gezy>');
   });

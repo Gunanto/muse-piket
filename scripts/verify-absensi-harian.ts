@@ -209,9 +209,12 @@ check('sesi harian unik per kelas per tanggal',
 
 // ---------- 3) Absensi Siswa: pilih kelas + tanggal, filter belum ----------
 const absensi = await get(`/absensi?kelasId=${kelas1}&tanggal=${tgl}`);
-check('absensi siswa pilih kelas+tanggal menampilkan murid + ringkasan sekolah',
+// Layar kelas 1.13.0 mengambil alih halaman: ringkasan sekolah
+// tidak ikut dirender saat kelas terbuka; judul berlabel tahun
+// ajaran sejak 1.17.0.
+check('absensi siswa pilih kelas+tanggal menampilkan murid + judul kelas berlabel',
   absensi.status === 200 && absensi.text.includes('Murid Satu') &&
-  absensi.text.includes('Belum absen hari ini — semua kelas'));
+  absensi.text.includes('Kelas 7-1 · 2026/2027'));
 check('guru biasa lihat saja (tombol status nonaktif + penjelasan piket)',
   absensi.text.includes(' disabled>') && absensi.text.includes('bukan guru piket bertugas'));
 const absensiBelum = await get(`/absensi?kelasId=${kelas1}&tanggal=${kemarin}&filter=belum`);
@@ -220,7 +223,7 @@ check('filter belum absen hanya menampilkan yang belum',
 const absensiPiket = await get(`/absensi?kelasId=${kelas1}&tanggal=${tgl}`, 'token-piket');
 check('guru piket bertugas boleh koreksi (form aktif)',
   absensiPiket.text.includes('Anda guru piket bertugas') &&
-  absensiPiket.text.includes('Simpan Absensi Kelas') &&
+  absensiPiket.text.includes('>Simpan</button>') &&
   !absensiPiket.text.includes(' disabled>'));
 
 // Koreksi manual lewat form piket: Murid Tiga Sakit hari ini.
@@ -284,7 +287,7 @@ check('ringkasan akan disimpan + konfirmasi tampil sebelum Simpan',
 const halamanKelasGuru = await get(`/absensi?kelasId=${kelas2}&tanggal=${tgl}`);
 check('halaman kelas guru biasa lihat saja (radio nonaktif)',
   halamanKelasGuru.text.includes(' disabled>') &&
-  !halamanKelasGuru.text.includes('Simpan Absensi Kelas'));
+  !halamanKelasGuru.text.includes('>Simpan</button>'));
 
 const belumSebelumSimpan = JSON.parse(
   (await get(`/api/absensi/ringkasan?tanggal=${tgl}`, 'token-piket')).text,

@@ -32,7 +32,7 @@ import { csvDariForm } from './impor-berkas';
 import { imporMurid, parseMuridCsv } from './impor-murid';
 import {
   parseJam, isTerlambat, waktuScan, tanggalValid, wibDariDate,
-  statusTampilManual, hitungStatusManual, STATUS_HALAMAN_KELAS,
+  statusTampilManual, hitungStatusManual, STATUS_HALAMAN_KELAS, labelKelas,
 } from './absensi';
 import {
   KATEGORI_IZIN, LABEL_KATEGORI, validasiFormIzin, efekAbsensiIzin,
@@ -147,7 +147,7 @@ async function sasaranPerluDihubungi(
   if (opts.status) { syarat.push("COALESCE(kh.status, 'BELUM_ABSEN') = ?"); params.push(opts.status); }
   return q<SasaranWa>(
     `SELECT m.id AS murid_id, m.nama AS murid_nama, m.nis, m.kelas_id, m.user_id,
-            k.nama AS kelas_nama, k.wali_kelas_id,
+            k.nama AS kelas_nama, k.tahun_ajaran, k.semester, k.wali_kelas_id,
             COALESCE(kh.status, 'BELUM_ABSEN') AS status, kh.jam_hadir,
             mu.phone AS murid_phone
      FROM murid m
@@ -156,7 +156,7 @@ async function sasaranPerluDihubungi(
      LEFT JOIN sesi_absensi s ON s.kelas_harian_id = m.kelas_id AND s.tanggal = ?
      LEFT JOIN kehadiran kh ON kh.sesi_id = s.id AND kh.murid_id = m.id
      WHERE ${syarat.join(' AND ')}
-     ORDER BY k.nama,
+     ORDER BY k.nama, k.tahun_ajaran, k.semester,
        FIELD(COALESCE(kh.status, 'BELUM_ABSEN'), 'BELUM_ABSEN', 'ALPA', 'TERLAMBAT'),
        m.nama`,
     params,
@@ -377,35 +377,69 @@ export interface RingkasanKelas {
 }
 
 /**
- * Ringkasan kehadiran harian per kelas pada satu tanggal. Murid
- * aktif yang sesinya belum dibuka / barisnya belum ada / statusnya
- * BELUM_ABSEN semuanya dihitung Belum absen — angka jujur, bukan
- * hanya yang kebetulan sudah punya baris.
+ * Ringkasan kehadiran harian per kelas pada satu tanggal.
+ *
+ * Hari ini / tanggal mendatang (1.4.0): berbasis roster terkini —
+ * murid aktif yang sesinya belum dibuka / barisnya belum ada /
+ * statusnya BELUM_ABSEN semuanya dihitung Belum absen, angka jujur
+ * untuk pagi yang sedang berjalan.
+ *
+ * Tanggal lampau (1.17.0, perbaikan sebelum Genap nomor 7):
+ * berbasis baris kehadiran sesi saat kejadian saja. Roster terkini
+ * tidak dipakai lagi, jadi sesudah murid pindah kelas periode
+ * Genap ringkasan tanggal Ganjil tetap menampilkan kelas + angka
+ * Ganjil; kelas yang tidak punya sesi harian tanggal itu tidak
+ * tampil (bukan diisi roster hari ini sebagai Belum Absen).
+ * Sesi legacy berbasis jadwal tidak ikut ringkasan (sama seperti
+ * sebelumnya); riwayatnya tetap terbaca lewat rekap/portal.
  */
 async function ringkasanHarian(tanggal: string): Promise<{
   perKelas: RingkasanKelas[];
   total: Omit<RingkasanKelas, 'kelas_id' | 'kelas'>;
 }> {
-  const rows = await q<Row>(
-    `SELECT k.id AS kelas_id, k.nama AS kelas,
-            COUNT(m.id) AS total,
-            SUM(kh.status = 'HADIR') AS hadir,
-            SUM(kh.status = 'TERLAMBAT') AS terlambat,
-            SUM(kh.status = 'SAKIT') AS sakit,
-            SUM(kh.status = 'IZIN') AS izin,
-            SUM(kh.status = 'ALPA') AS alpa,
-            SUM(m.id IS NOT NULL AND (kh.id IS NULL OR kh.status = 'BELUM_ABSEN')) AS belum
-     FROM kelas k
-     LEFT JOIN murid m ON m.kelas_id = k.id AND m.aktif = 1
-     LEFT JOIN sesi_absensi s ON s.kelas_harian_id = k.id AND s.tanggal = ?
-     LEFT JOIN kehadiran kh ON kh.sesi_id = s.id AND kh.murid_id = m.id
-     GROUP BY k.id, k.nama
-     ORDER BY k.nama`,
-    [tanggal],
-  );
+  const lampau = tanggal < todayStr();
+  const rows = lampau
+    ? await q<Row>(
+      `SELECT k.id AS kelas_id, k.nama AS kelas_nama,
+              k.tahun_ajaran, k.semester,
+              COUNT(kh.id) AS total,
+              SUM(kh.status = 'HADIR') AS hadir,
+              SUM(kh.status = 'TERLAMBAT') AS terlambat,
+              SUM(kh.status = 'SAKIT') AS sakit,
+              SUM(kh.status = 'IZIN') AS izin,
+              SUM(kh.status = 'ALPA') AS alpa,
+              SUM(kh.status = 'BELUM_ABSEN') AS belum
+       FROM sesi_absensi s
+       JOIN kelas k ON k.id = s.kelas_harian_id
+       LEFT JOIN kehadiran kh ON kh.sesi_id = s.id
+       WHERE s.tanggal = ?
+       GROUP BY k.id, k.nama, k.tahun_ajaran, k.semester
+       ORDER BY k.nama, k.tahun_ajaran, k.semester`,
+      [tanggal],
+    )
+    : await q<Row>(
+      `SELECT k.id AS kelas_id, k.nama AS kelas_nama,
+              k.tahun_ajaran, k.semester,
+              COUNT(m.id) AS total,
+              SUM(kh.status = 'HADIR') AS hadir,
+              SUM(kh.status = 'TERLAMBAT') AS terlambat,
+              SUM(kh.status = 'SAKIT') AS sakit,
+              SUM(kh.status = 'IZIN') AS izin,
+              SUM(kh.status = 'ALPA') AS alpa,
+              SUM(m.id IS NOT NULL AND (kh.id IS NULL OR kh.status = 'BELUM_ABSEN')) AS belum
+       FROM kelas k
+       LEFT JOIN murid m ON m.kelas_id = k.id AND m.aktif = 1
+       LEFT JOIN sesi_absensi s ON s.kelas_harian_id = k.id AND s.tanggal = ?
+       LEFT JOIN kehadiran kh ON kh.sesi_id = s.id AND kh.murid_id = m.id
+       GROUP BY k.id, k.nama, k.tahun_ajaran, k.semester
+       ORDER BY k.nama, k.tahun_ajaran, k.semester`,
+      [tanggal],
+    );
   const perKelas: RingkasanKelas[] = rows.map((r: any) => ({
     kelas_id: Number(r.kelas_id),
-    kelas: r.kelas,
+    kelas: labelKelas({
+      nama: r.kelas_nama, tahun_ajaran: r.tahun_ajaran, semester: r.semester,
+    }),
     total: Number(r.total || 0),
     hadir: Number(r.hadir || 0),
     terlambat: Number(r.terlambat || 0),
@@ -880,8 +914,11 @@ app.get('/api/sesi/:id/kehadiran', async ({ user, params }) => {
   if (u.peran !== 'GURU' && u.peran !== 'ADMIN') return errJson('Hanya guru atau admin', 403);
   const sesi = await sesiDenganKelas(Number(params.id));
   if (!sesi) return errJson('Sesi tidak ditemukan', 404);
-  // Sesi harian: murid yang baru masuk kelas ikut muncul.
-  if (!sesi.jadwal_id && sesi.kelas_id) {
+  // Sesi harian hari ini/mendatang: murid yang baru masuk kelas
+  // ikut muncul. Sesi tanggal lampau (1.17.0) hanya dibaca apa
+  // adanya — membuka riwayat tidak menulis baris BELUM_ABSEN baru
+  // untuk roster terkini yang mungkin sudah pindah kelas.
+  if (!sesi.jadwal_id && sesi.kelas_id && tanggalStr(sesi.tanggal) >= todayStr()) {
     await pastikanBarisKehadiran(Number(sesi.id), Number(sesi.kelas_id));
   }
   const rows = await q<Row>(
@@ -896,17 +933,40 @@ app.get('/api/belum-absen', async ({ user, query }) => {
   const tanggal = (query as any).tanggal || todayStr();
   if (!tanggalValid(tanggal)) return errJson('Tanggal tidak valid', 422);
   if (!(await isPiketOnDuty(u, tanggal))) return errJson('Hanya guru piket bertugas atau admin', 403);
-  // Semua murid aktif yang belum berstatus akhir hari itu, termasuk
-  // yang sesinya belum dibuka sama sekali.
-  const rows = await q<Row>(
-    `SELECT m.nama, m.nis, k.id AS kelas_id, k.nama AS kelas, ? AS tanggal
-     FROM murid m JOIN kelas k ON k.id = m.kelas_id
-     LEFT JOIN sesi_absensi s ON s.kelas_harian_id = m.kelas_id AND s.tanggal = ?
-     LEFT JOIN kehadiran kh ON kh.sesi_id = s.id AND kh.murid_id = m.id
-     WHERE m.aktif = 1 AND (kh.id IS NULL OR kh.status = 'BELUM_ABSEN')
-     ORDER BY k.nama, m.nama`,
-    [tanggal, tanggal],
-  );
+  // Hari ini/mendatang: semua murid aktif yang belum berstatus
+  // akhir hari itu, termasuk yang sesinya belum dibuka sama sekali.
+  // Tanggal lampau (1.17.0): hanya baris BELUM_ABSEN yang benar-
+  // benar tercatat di sesi tanggal itu — roster terkini tidak
+  // dikarang jadi belum absen di masa lalu.
+  const rows = tanggal < todayStr()
+    ? await q<Row>(
+      `SELECT m.nama, m.nis, k.id AS kelas_id, k.nama AS kelas,
+              k.tahun_ajaran, k.semester, ? AS tanggal
+       FROM kehadiran kh
+       JOIN sesi_absensi s ON s.id = kh.sesi_id AND s.tanggal = ?
+       JOIN kelas k ON k.id = s.kelas_harian_id
+       JOIN murid m ON m.id = kh.murid_id
+       WHERE kh.status = 'BELUM_ABSEN'
+       ORDER BY k.nama, k.tahun_ajaran, k.semester, m.nama`,
+      [tanggal, tanggal],
+    )
+    : await q<Row>(
+      `SELECT m.nama, m.nis, k.id AS kelas_id, k.nama AS kelas,
+              k.tahun_ajaran, k.semester, ? AS tanggal
+       FROM murid m JOIN kelas k ON k.id = m.kelas_id
+       LEFT JOIN sesi_absensi s ON s.kelas_harian_id = m.kelas_id AND s.tanggal = ?
+       LEFT JOIN kehadiran kh ON kh.sesi_id = s.id AND kh.murid_id = m.id
+       WHERE m.aktif = 1 AND (kh.id IS NULL OR kh.status = 'BELUM_ABSEN')
+       ORDER BY k.nama, k.tahun_ajaran, k.semester, m.nama`,
+      [tanggal, tanggal],
+    );
+  for (const r of rows as any[]) {
+    r.kelas = labelKelas({
+      nama: r.kelas, tahun_ajaran: r.tahun_ajaran, semester: r.semester,
+    });
+    delete r.tahun_ajaran;
+    delete r.semester;
+  }
   return json({ ok: true, tanggal, belumAbsen: rows });
 });
 
@@ -935,14 +995,20 @@ async function simpanKehadiranManual(
   let berubah = 0;
   for (const it of items) {
     const [muridRows]: any = await conn.query('SELECT kelas_id FROM murid WHERE id = ?', [it.muridId]);
-    if (!muridRows[0] || Number(muridRows[0].kelas_id) !== Number(sesi.kelas_id)) {
-      if (tolakBukanKelas) throw new Error(`Murid ${it.muridId} bukan murid kelas sesi ini`);
-      continue;
-    }
     const [rows]: any = await conn.query(
       'SELECT status FROM kehadiran WHERE sesi_id = ? AND murid_id = ?',
       [sesi.id, it.muridId],
     );
+    // Keanggotaan sesi (1.17.0): murid kelas sesi ini sekarang,
+    // ATAU murid yang sudah punya baris kehadiran di sesi ini —
+    // yang kedua membuat koreksi sesi lama tetap bisa sesudah
+    // murid pindah kelas periode berikutnya. Murid luar yang
+    // belum punya baris tetap ditolak/dilewati seperti sebelumnya.
+    if (!muridRows[0] ||
+      (Number(muridRows[0].kelas_id) !== Number(sesi.kelas_id) && !rows[0])) {
+      if (tolakBukanKelas) throw new Error(`Murid ${it.muridId} bukan murid kelas sesi ini`);
+      continue;
+    }
     const lama = rows[0]?.status;
     if (lama === it.status) continue;
     if (lama === undefined) {
@@ -1025,6 +1091,18 @@ app.post('/api/kartu/cabut', async ({ user, body }) => {
 // berbasis jadwal ikut terhitung sebisa mungkin (kelasnya dari
 // jadwal legacy); sesi harian adalah model sejak 1.4.0.
 async function rekapKelas(kelasId: number, dari: string, sampai: string) {
+  // Roster rekap (1.17.0, perbaikan sebelum Genap nomor 7):
+  // murid yang punya baris kehadiran di sesi kelas ini dalam
+  // rentang itu — roster saat kejadian, termasuk yang sekarang
+  // sudah pindah kelas/nonaktif. Roster terkini hanya ikut bila
+  // rentangnya mencapai hari ini/mendatang (rekap berjalan tetap
+  // menampilkan murid aktif yang belum punya baris); rentang yang
+  // seluruhnya lampau tidak diisi roster hari ini, jadi rekap
+  // kelas lama tidak kosong dan tidak berbohong.
+  // Izin pulang dihitung dari snapshot kelas_id saat izin dicatat
+  // (migrasi 011), cadangan kelas terkini untuk baris lama yang
+  // snapshotnya hilang.
+  const sertakanRosterKini = sampai >= todayStr() ? 1 : 0;
   return q<Row>(
     `SELECT m.id AS murid_id, m.nama, m.nis,
        COALESCE(SUM(kh.status='HADIR'), 0) hadir,
@@ -1035,15 +1113,17 @@ async function rekapKelas(kelasId: number, dari: string, sampai: string) {
        COALESCE(SUM(kh.status='BELUM_ABSEN'), 0) belum,
        (SELECT COUNT(*) FROM izin_pulang ip
          WHERE ip.murid_id = m.id AND ip.status = 'AKTIF'
-           AND ip.tanggal BETWEEN ? AND ?) izin_pulang
+           AND ip.tanggal BETWEEN ? AND ?
+           AND COALESCE(ip.kelas_id, m.kelas_id) = ?) izin_pulang
      FROM murid m
      LEFT JOIN sesi_absensi s
        ON s.tanggal BETWEEN ? AND ?
       AND COALESCE(s.kelas_id, (SELECT j.kelas_id FROM jadwal j WHERE j.id = s.jadwal_id)) = ?
      LEFT JOIN kehadiran kh ON kh.sesi_id = s.id AND kh.murid_id = m.id
-     WHERE m.kelas_id = ? AND m.aktif = 1
+     WHERE kh.id IS NOT NULL
+        OR (? = 1 AND m.kelas_id = ? AND m.aktif = 1)
      GROUP BY m.id, m.nama, m.nis ORDER BY m.nama`,
-    [dari, sampai, dari, sampai, kelasId, kelasId],
+    [dari, sampai, kelasId, dari, sampai, kelasId, sertakanRosterKini, kelasId],
   );
 }
 
@@ -1251,28 +1331,42 @@ app.get('/', async ({ user, set }) => {
     // Izin pulang (1.6.0): ringkasan hari ini untuk piket/admin;
     // wali kelas melihat izin murid kelasnya + yang belum diketahui.
     if (data.piketHariIni) {
-      data.izinHariIni = await q<Row>(
+      // Label kelas izin dari snapshot kelas_id saat izin dicatat
+      // (1.17.0), bukan kelas murid hari ini.
+      data.izinHariIni = (await q<Row>(
         `SELECT ip.id, ip.jam_keluar, ip.kategori, ip.wali_diketahui_at,
-                m.nama AS murid_nama, k.nama AS kelas_nama
+                m.nama AS murid_nama, k.nama AS kelas_nama,
+                k.tahun_ajaran, k.semester
          FROM izin_pulang ip JOIN murid m ON m.id = ip.murid_id
-         JOIN kelas k ON k.id = m.kelas_id
+         JOIN kelas k ON k.id = COALESCE(ip.kelas_id, m.kelas_id)
          WHERE ip.tanggal = ? AND ip.status = 'AKTIF'
          ORDER BY ip.jam_keluar, m.nama`,
         [tanggal],
-      );
+      )).map((r: any) => ({
+        ...r,
+        kelas_nama: labelKelas({
+          nama: r.kelas_nama, tahun_ajaran: r.tahun_ajaran, semester: r.semester,
+        }),
+      }));
     }
     // Perlu Dihubungi (1.7.0): piket/admin semua kelas, wali kelasnya.
     data.perluDihubungi = await ringkasanPerluDihubungi(u, tanggal, wibDariDate(new Date()).menit);
     if (u.peran === 'GURU') {
-      data.izinWaliBelumDiketahui = await q<Row>(
+      data.izinWaliBelumDiketahui = (await q<Row>(
         `SELECT ip.id, ip.tanggal, ip.jam_keluar, ip.kategori, ip.alasan,
-                m.nama AS murid_nama, m.nis, k.nama AS kelas_nama
+                m.nama AS murid_nama, m.nis, k.nama AS kelas_nama,
+                k.tahun_ajaran, k.semester
          FROM izin_pulang ip JOIN murid m ON m.id = ip.murid_id
-         JOIN kelas k ON k.id = m.kelas_id
+         JOIN kelas k ON k.id = COALESCE(ip.kelas_id, m.kelas_id)
          WHERE ip.wali_kelas_id = ? AND ip.wali_diketahui_at IS NULL AND ip.status = 'AKTIF'
          ORDER BY ip.tanggal DESC, ip.jam_keluar DESC LIMIT 20`,
         [u.id],
-      );
+      )).map((r: any) => ({
+        ...r,
+        kelas_nama: labelKelas({
+          nama: r.kelas_nama, tahun_ajaran: r.tahun_ajaran, semester: r.semester,
+        }),
+      }));
     }
   }
   if (u.peran === 'MURID') {
@@ -1340,19 +1434,32 @@ app.get('/absensi', async ({ user, query, set }) => {
   const filter = ['semua', 'belum', 'tercatat'].includes((query as any).filter)
     ? (query as any).filter
     : 'semua';
-  const kelasList = await q<Row>('SELECT * FROM kelas ORDER BY nama');
+  const kelasList = await q<Row>(
+    'SELECT * FROM kelas ORDER BY nama, tahun_ajaran, semester',
+  );
   const kelasId = Number((query as any).kelasId || 0);
   const { perKelas, total } = await ringkasanHarian(tanggal);
   const bolehKoreksi = await isPiketOnDuty(u, tanggal);
+  // Tanggal lampau (1.17.0): halaman ini membaca sesi saat kejadian
+  // apa adanya dan tidak menulis apa pun — tidak membuat sesi baru,
+  // tidak menambah baris BELUM_ABSEN roster terkini.
+  const lampau = tanggal < todayStr();
 
-  const ringkasanSekolah = `<div class="card"><h2>Belum absen hari ini — semua kelas</h2>
+  const ringkasanSekolah = `<div class="card"><h2>${lampau
+    ? `Ringkasan tanggal lampau — semua kelas`
+    : 'Belum absen hari ini — semua kelas'}</h2>
   <p><span class="pill ${total.belum ? 'warn' : 'ok'}">${total.belum} belum absen</span>
   <span class="pill ok">${total.hadir + total.terlambat} hadir</span>
   <span class="pill">${total.sakit} sakit</span> <span class="pill">${total.izin} izin</span>
   <span class="pill ${total.alpa ? 'bad' : ''}">${total.alpa} alpa</span>
-  <span class="muted">dari ${total.total} murid aktif · ${esc(tanggal)}</span></p>
-  <p><a class="btn" style="background:#128c4a" href="/perlu-dihubungi">Perlu Dihubungi — WA ortu/murid</a>
-  <span class="muted">Belum Absen lewat jam batas, Alpa, dan Terlambat hari ini.</span></p>
+  <span class="muted">dari ${total.total} ${lampau
+    ? 'murid tercatat di sesi tanggal itu (roster saat kejadian)'
+    : 'murid aktif'} · ${esc(tanggal)}</span></p>
+  ${lampau
+    ? '<p class="muted">Angka tanggal lampau berasal dari baris kehadiran sesi saat kejadian, bukan roster kelas hari ini. Kelas tanpa sesi harian pada tanggal itu tidak tampil. Membuka tanggal lampau tidak menambah baris kehadiran baru.</p>'
+    : ''}
+  ${lampau ? '' : `<p><a class="btn" style="background:#128c4a" href="/perlu-dihubungi">Perlu Dihubungi — WA ortu/murid</a>
+  <span class="muted">Belum Absen lewat jam batas, Alpa, dan Terlambat hari ini.</span></p>`}
   <div class="tabel-gulir"><table><tr><th>Kelas</th><th>Belum</th><th>Hadir</th><th>S/I/A</th><th></th></tr>
   ${perKelas.map((r) => `<tr><td>${esc(r.kelas)}</td><td>${r.belum}</td><td>${r.hadir + r.terlambat}</td>
     <td>${r.sakit}/${r.izin}/${r.alpa}</td>
@@ -1363,17 +1470,41 @@ app.get('/absensi', async ({ user, query, set }) => {
   let kelasTerbuka = false;
   if (kelasId) {
     try {
-      const { sesiId, kelas } = await openDailySession(u, kelasId, tanggal);
-      const rows = await q<Row>(
-        `SELECT kh.*, m.nama, m.nis FROM kehadiran kh JOIN murid m ON m.id = kh.murid_id
-         WHERE kh.sesi_id = ? ORDER BY m.nama`,
-        [sesiId],
-      );
-      // Catatan izin pulang aktif kelas+tanggal ini per murid (1.6.0).
+      // Hari ini/mendatang: sesi dibuka + baris roster dipastikan
+      // seperti sebelumnya. Tanggal lampau (1.17.0): sesi yang
+      // sudah ada dibaca apa adanya; bila belum ada sesi, halaman
+      // tampil kosong berpenjelasan — membuka riwayat tidak
+      // membuat sesi/baris BELUM_ABSEN dari roster terkini.
+      let sesiId: number;
+      let kelas: Row;
+      if (lampau) {
+        const kelasRow = await q1<Row>('SELECT * FROM kelas WHERE id = ?', [kelasId]);
+        if (!kelasRow) throw new Error('KELAS_TIDAK_DITEMUKAN');
+        kelas = kelasRow;
+        const sesiLampau = await q1<Row>(
+          'SELECT id FROM sesi_absensi WHERE kelas_harian_id = ? AND tanggal = ?',
+          [kelasId, tanggal],
+        );
+        sesiId = sesiLampau ? Number(sesiLampau.id) : 0;
+      } else {
+        ({ sesiId, kelas } = await openDailySession(u, kelasId, tanggal));
+      }
+      const labelKelasIni = labelKelas(kelas);
+      const rows = sesiId
+        ? await q<Row>(
+          `SELECT kh.*, m.nama, m.nis FROM kehadiran kh JOIN murid m ON m.id = kh.murid_id
+           WHERE kh.sesi_id = ? ORDER BY m.nama`,
+          [sesiId],
+        )
+        : [];
+      // Catatan izin pulang aktif kelas+tanggal ini per murid
+      // (1.6.0), dari snapshot kelas_id izin (1.17.0) supaya izin
+      // kelas lama tetap menempel sesudah murid pindah kelas.
       const izinKelas = await q<Row>(
         `SELECT ip.id, ip.murid_id, ip.jam_keluar, ip.kategori
          FROM izin_pulang ip JOIN murid m ON m.id = ip.murid_id
-         WHERE m.kelas_id = ? AND ip.tanggal = ? AND ip.status = 'AKTIF'`,
+         WHERE COALESCE(ip.kelas_id, m.kelas_id) = ?
+           AND ip.tanggal = ? AND ip.status = 'AKTIF'`,
         [kelasId, tanggal],
       );
       const izinPerMurid = new Map(izinKelas.map((r: any) => [Number(r.murid_id), r]));
@@ -1419,7 +1550,7 @@ app.get('/absensi', async ({ user, query, set }) => {
       const awal = hitungStatusManual(tampil.map((r: any) => statusTampilManual(r.status)));
       const belumTampil = tampil.filter((r: any) => r.status === 'BELUM_ABSEN').length;
       const tersimpan = (query as any).tersimpan === '1' && hitungKelas
-        ? `<p><span class="pill ok">Tersimpan</span> Kelas ${esc(kelas.nama)} ${esc(tanggal)}: ${hitungKelas.hadir} Hadir · ${hitungKelas.terlambat} Terlambat · ${hitungKelas.sakit} Sakit · ${hitungKelas.izin} Izin · ${hitungKelas.alpa} Alpa · ${hitungKelas.belum} Belum absen.</p>`
+        ? `<p><span class="pill ok">Tersimpan</span> Kelas ${esc(labelKelasIni)} ${esc(tanggal)}: ${hitungKelas.hadir} Hadir · ${hitungKelas.terlambat} Terlambat · ${hitungKelas.sakit} Sakit · ${hitungKelas.izin} Izin · ${hitungKelas.alpa} Alpa · ${hitungKelas.belum} Belum absen.</p>`
         : '';
       // Layar absensi kelas (1.13.0): formulir kelas mengambil alih
       // halaman utama di laptop dan menjadi pop-up full layar di
@@ -1433,13 +1564,16 @@ app.get('/absensi', async ({ user, query, set }) => {
       const belumKelas = hitungKelas ? hitungKelas.belum : rows.filter((r: any) => r.status === 'BELUM_ABSEN').length;
       const tautanFilter = (f: string, label: string, jumlah: number) =>
         `<a class="${filter === f ? 'on' : ''}" href="/absensi?kelasId=${kelasId}&tanggal=${esc(tanggal)}&filter=${f}" onclick="return konfirmasiTutup()">${label} (${jumlah})</a>`;
-      daftar = `<div class="absen-layar" role="dialog" aria-label="Absensi kelas ${esc(kelas.nama)}">
+      daftar = `<div class="absen-layar" role="dialog" aria-label="Absensi kelas ${esc(labelKelasIni)}">
         <form method="post" action="/absensi/simpan" id="formKelas" onsubmit="return konfirmasiSimpan()">
         <input type="hidden" name="sesiId" value="${sesiId}">
-        <div class="absen-bar atas"><div class="judul">Kelas ${esc(kelas.nama)} · ${esc(tanggal)}</div>${tautanTutup}${tombolSimpan}</div>
+        <div class="absen-bar atas"><div class="judul">Kelas ${esc(labelKelasIni)} · ${esc(tanggal)}</div>${tautanTutup}${tombolSimpan}</div>
         <div class="absen-isi">
         ${tersimpan}
-        ${hitungKelas ? `<p class="muted">${hitungKelas.belum} belum absen · ${hitungKelas.hadir + hitungKelas.terlambat} hadir · ${hitungKelas.sakit} sakit · ${hitungKelas.izin} izin · ${hitungKelas.alpa} alpa, dari ${hitungKelas.total} murid aktif.</p>` : ''}
+        ${lampau ? `<p class="muted">${sesiId
+          ? 'Tanggal lampau: daftar ini roster sesi saat kejadian. Membuka halaman ini tidak menambah baris kehadiran baru; koreksi tetap bisa oleh guru piket bertugas tanggal itu atau admin.'
+          : 'Tanggal lampau: kelas ini tidak punya sesi harian pada tanggal itu, jadi tidak ada roster yang ditampilkan. Membuka tanggal lampau tidak membuat sesi atau baris Belum Absen dari roster hari ini.'}</p>` : ''}
+        ${hitungKelas ? `<p class="muted">${hitungKelas.belum} belum absen · ${hitungKelas.hadir + hitungKelas.terlambat} hadir · ${hitungKelas.sakit} sakit · ${hitungKelas.izin} izin · ${hitungKelas.alpa} alpa, dari ${hitungKelas.total} ${lampau ? 'murid tercatat di sesi tanggal itu' : 'murid aktif'}.</p>` : ''}
         <nav class="subnav" aria-label="Filter murid">${tautanFilter('semua', 'Semua murid', totalKelas)}${tautanFilter('belum', 'Belum absen', belumKelas)}${tautanFilter('tercatat', 'Sudah tercatat', totalKelas - belumKelas)}</nav>
         ${bolehKoreksi
           ? `<p class="muted">Anda guru piket bertugas tanggal ini (atau admin). Tandai <b>H</b> Hadir / <b>S</b> Sakit / <b>I</b> Izin / <b>A</b> Alpa per murid, lalu Simpan sekali untuk sekelas. Murid yang masih Belum Absen tampil terpilih <b>H</b> sebagai bawaan tampilan — <b>belum tersimpan</b> sampai Anda menekan Simpan; ubah dulu yang Sakit/Izin/Alpa. Hasil scan (QR) tampil apa adanya, Terlambat tetap Terlambat.</p>`
@@ -1462,14 +1596,14 @@ app.get('/absensi', async ({ user, query, set }) => {
         el.innerHTML='<b>Akan disimpan ('+h.total+' murid tampil):</b> '+h.HADIR+' Hadir · '+h.TERLAMBAT+' Terlambat · '+h.SAKIT+' Sakit · '+h.IZIN+' Izin · '+h.ALPA+' Alpa'+(h.belumJadiHadir?' — termasuk '+h.belumJadiHadir+' murid Belum Absen yang dinyatakan Hadir bila tidak diubah':'')+'.';}
         document.querySelectorAll('#formKelas input[type=radio]').forEach(function(r){r.addEventListener('change',segarkanRingkasan);});
         function konfirmasiSimpan(){var h=hitungPilihan();
-        return confirm('Simpan absensi kelas ${esc(kelas.nama)} tanggal ${esc(tanggal)}?\\n\\n'+h.HADIR+' Hadir, '+h.TERLAMBAT+' Terlambat, '+h.SAKIT+' Sakit, '+h.IZIN+' Izin, '+h.ALPA+' Alpa.'+(h.belumJadiHadir?'\\n\\n'+h.belumJadiHadir+' murid yang masih Belum Absen akan dinyatakan Hadir.':'')+'\\n\\nTekan OK untuk menyimpan.');}
+        return confirm('Simpan absensi kelas ${esc(labelKelasIni)} tanggal ${esc(tanggal)}?\\n\\n'+h.HADIR+' Hadir, '+h.TERLAMBAT+' Terlambat, '+h.SAKIT+' Sakit, '+h.IZIN+' Izin, '+h.ALPA+' Alpa.'+(h.belumJadiHadir?'\\n\\n'+h.belumJadiHadir+' murid yang masih Belum Absen akan dinyatakan Hadir.':'')+'\\n\\nTekan OK untuk menyimpan.');}
         </script></div>`;
     } catch {
       daftar = '<p style="color:var(--bad)">Kelas tidak ditemukan.</p>';
     }
   }
   const opsiKelas = kelasList
-    .map((k: any) => `<option value="${k.id}" ${k.id === kelasId ? 'selected' : ''}>${esc(k.nama)}</option>`)
+    .map((k: any) => `<option value="${k.id}" ${k.id === kelasId ? 'selected' : ''}>${esc(labelKelas(k))}</option>`)
     .join('');
   // Kelas terbuka: layar absensi kelas saja (1.13.0) — form pilih
   // kelas dan ringkasan semua kelas tidak ikut dirender, guru
@@ -1541,7 +1675,7 @@ app.get('/rekap', async ({ user, query }) => {
   if (u.peran !== 'GURU' && u.peran !== 'ADMIN') {
     return new Response('Hanya guru atau admin', { status: 403 });
   }
-  const kelas = await q<Row>('SELECT * FROM kelas ORDER BY nama');
+  const kelas = await q<Row>('SELECT * FROM kelas ORDER BY nama, tahun_ajaran, semester');
   const kelasId = Number((query as any).kelasId || kelas[0]?.id || 0);
   const dari = tanggalValid((query as any).dari) ? (query as any).dari : todayStr().slice(0, 8) + '01';
   const sampai = tanggalValid((query as any).sampai) ? (query as any).sampai : todayStr();
@@ -1564,18 +1698,18 @@ app.get('/rekap', async ({ user, query }) => {
       <button class="btn ghost noprint" onclick="window.print()">🖨 Print Rekap Kehadiran</button></p>`;
   }
   const body = `<h1>Rekap</h1><div class="card"><form method="get" action="/rekap"><div class="row">
-  <div><label>Kelas</label><select name="kelasId">${kelas.map((k: any) => `<option value="${k.id}" ${k.id === kelasId ? 'selected' : ''}>${esc(k.nama)}</option>`).join('')}</select></div>
+  <div><label>Kelas</label><select name="kelasId">${kelas.map((k: any) => `<option value="${k.id}" ${k.id === kelasId ? 'selected' : ''}>${esc(labelKelas(k))}</option>`).join('')}</select></div>
   <div><label>Dari</label><input type="date" name="dari" value="${esc(dari)}"></div>
   <div><label>Sampai</label><input type="date" name="sampai" value="${esc(sampai)}"></div></div>
   <div style="margin-top:12px"><button class="btn" style="width:100%">Tampilkan</button></div></form></div>
-  <div class="card"><p class="muted">Kehadiran harian per murid. Belum absen ditampilkan terpisah, tidak dijumlahkan ke Alpa. Rekap per mata pelajaran ada di GezyTeach.</p>${isi}</div>`;
+  <div class="card"><p class="muted">Kehadiran harian per murid dari baris kehadiran sesi kelas itu — rekap kelas lama tetap menampilkan roster saat kejadian walau murid sudah pindah kelas. Belum absen ditampilkan terpisah, tidak dijumlahkan ke Alpa. Rekap per mata pelajaran ada di GezyTeach.</p>${isi}</div>`;
   return new Response(layout('Rekap', u, body), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
 });
 
 app.get('/kartu', async ({ user, query }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN' && u.peran !== 'GURU') return new Response('Hanya admin atau guru', { status: 403 });
-  const kelas = await q<Row>('SELECT * FROM kelas ORDER BY nama');
+  const kelas = await q<Row>('SELECT * FROM kelas ORDER BY nama, tahun_ajaran, semester');
   const kelasId = Number((query as any).kelasId || kelas[0]?.id || 0);
   let isi = '';
   if (kelasId) {
@@ -1590,7 +1724,7 @@ app.get('/kartu', async ({ user, query }) => {
     `</table><p><a class="btn" href="/kartu/cetak?kelasId=${kelasId}">Cetak Kartu Kelas Ini (PDF)</a></p>`;
   }
   const body = `<h1>Kartu QR</h1><div class="card"><form method="get" action="/kartu"><label>Kelas</label>
-  <select name="kelasId" onchange="this.form.submit()">${kelas.map((k: any) => `<option value="${k.id}" ${k.id === kelasId ? 'selected' : ''}>${esc(k.nama)}</option>`).join('')}</select></form></div>
+  <select name="kelasId" onchange="this.form.submit()">${kelas.map((k: any) => `<option value="${k.id}" ${k.id === kelasId ? 'selected' : ''}>${esc(labelKelas(k))}</option>`).join('')}</select></form></div>
   <div class="card">${isi}</div>`;
   return new Response(layout('Kartu QR', u, body), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
 });
@@ -1675,13 +1809,18 @@ app.get('/kartu/cetak', async ({ user, query }) => {
 // dicatat piket walau wali belum mengonfirmasi "sudah mengetahui" —
 // kasus darurat tidak boleh menunggu.
 
-const PILIH_IZIN = `ip.*, m.nama AS murid_nama, m.nis, m.kelas_id,
-  k.nama AS kelas_nama, k.wali_kelas_id AS kelas_wali_id,
+// Kelas izin = snapshot kelas_id saat izin dicatat (1.17.0,
+// migrasi 011); COALESCE ke kelas murid kini hanya cadangan baris
+// lama yang snapshotnya hilang. kelas_id efektif menimpa ip.*.
+const PILIH_IZIN = `ip.*, m.nama AS murid_nama, m.nis,
+  COALESCE(ip.kelas_id, m.kelas_id) AS kelas_id,
+  k.nama AS kelas_nama, k.tahun_ajaran, k.semester,
+  k.wali_kelas_id AS kelas_wali_id,
   w.nama AS wali_nama, p.nama AS piket_nama,
   dk.nama AS diketahui_nama, bt.nama AS dibatalkan_nama`;
 const GABUNG_IZIN = `FROM izin_pulang ip
   JOIN murid m ON m.id = ip.murid_id
-  JOIN kelas k ON k.id = m.kelas_id
+  JOIN kelas k ON k.id = COALESCE(ip.kelas_id, m.kelas_id)
   LEFT JOIN users w ON w.id = ip.wali_kelas_id
   LEFT JOIN users p ON p.id = ip.disetujui_oleh
   LEFT JOIN users dk ON dk.id = ip.wali_diketahui_oleh
@@ -1728,7 +1867,8 @@ async function simpanIzinPulang(
   konfirmasiBentrok: boolean,
 ): Promise<HasilSimpanIzin | { bentrok: string }> {
   const murid = await q1<Row>(
-    `SELECT m.*, k.nama AS kelas_nama, k.wali_kelas_id, w.nama AS wali_nama
+    `SELECT m.*, k.nama AS kelas_nama, k.tahun_ajaran, k.semester,
+            k.wali_kelas_id, w.nama AS wali_nama
      FROM murid m JOIN kelas k ON k.id = m.kelas_id
      LEFT JOIN users w ON w.id = k.wali_kelas_id WHERE m.id = ?`,
     [form.muridId],
@@ -1740,11 +1880,30 @@ async function simpanIzinPulang(
     izinLama ? [form.muridId, form.tanggal, izinLama.id] : [form.muridId, form.tanggal],
   );
   if (ganda) throw new Error('IZIN_GANDA');
-  const statusDb = await statusAbsensiMurid(form.muridId, Number(murid.kelas_id), form.tanggal);
+  // Snapshot kelas saat kejadian (1.17.0): izin baru memakai kelas
+  // murid sekarang; edit izin lama mempertahankan kelas + wali
+  // saat izin itu dicatat, walau murid sudah pindah kelas. Status
+  // absensi dan sesi jadi-Hadir mengikuti kelas snapshot itu.
+  const kelasSnapshotId = izinLama?.kelas_id
+    ? Number(izinLama.kelas_id)
+    : Number(murid.kelas_id);
+  const labelKelasIzin = izinLama?.kelas_id
+    ? labelKelas({
+      nama: izinLama.kelas_nama,
+      tahun_ajaran: izinLama.tahun_ajaran, semester: izinLama.semester,
+    })
+    : labelKelas({
+      nama: murid.kelas_nama,
+      tahun_ajaran: murid.tahun_ajaran, semester: murid.semester,
+    });
+  const statusDb = await statusAbsensiMurid(form.muridId, kelasSnapshotId, form.tanggal);
   const efek = efekAbsensiIzin(statusDb);
   if (efek === 'bentrok' && !konfirmasiBentrok) return { bentrok: statusDb! };
 
-  const waliId = murid.wali_kelas_id ? Number(murid.wali_kelas_id) : null;
+  const waliId = izinLama
+    ? (izinLama.wali_kelas_id ? Number(izinLama.wali_kelas_id) : null)
+    : (murid.wali_kelas_id ? Number(murid.wali_kelas_id) : null);
+  const waliNama = izinLama ? izinLama.wali_nama : murid.wali_nama;
   const sudahDiketahui = !!(izinLama?.wali_diketahui_at);
   const tandaiDiketahui = form.waliDiketahui && waliId && !sudahDiketahui;
   let izinId: number;
@@ -1752,26 +1911,27 @@ async function simpanIzinPulang(
     izinId = Number(izinLama.id);
     await q(
       `UPDATE izin_pulang SET tanggal = ?, jam_keluar = ?, kategori = ?, alasan = ?,
-         tujuan = ?, penjemput_nama = ?, penjemput_hubungan = ?, wali_kelas_id = ?
+         tujuan = ?, penjemput_nama = ?, penjemput_hubungan = ?,
+         kelas_id = ?, wali_kelas_id = ?
          ${tandaiDiketahui ? ', wali_diketahui_oleh = ?, wali_diketahui_at = NOW()' : ''}
        WHERE id = ?`,
       [
         form.tanggal, form.jamKeluar, form.kategori, form.alasan, form.tujuan,
-        form.penjemputNama, form.penjemputHubungan, waliId,
+        form.penjemputNama, form.penjemputHubungan, kelasSnapshotId, waliId,
         ...(tandaiDiketahui ? [waliId] : []), izinId,
       ],
     );
   } else {
     const r: any = await q(
       `INSERT INTO izin_pulang
-         (murid_id, tanggal, jam_keluar, kategori, alasan, tujuan,
+         (murid_id, kelas_id, tanggal, jam_keluar, kategori, alasan, tujuan,
           penjemput_nama, penjemput_hubungan, disetujui_oleh, wali_kelas_id,
           wali_diketahui_oleh, wali_diketahui_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${tandaiDiketahui ? 'NOW()' : 'NULL'})`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${tandaiDiketahui ? 'NOW()' : 'NULL'})`,
       [
-        form.muridId, form.tanggal, form.jamKeluar, form.kategori, form.alasan,
-        form.tujuan, form.penjemputNama, form.penjemputHubungan, u.id, waliId,
-        tandaiDiketahui ? waliId : null,
+        form.muridId, kelasSnapshotId, form.tanggal, form.jamKeluar, form.kategori,
+        form.alasan, form.tujuan, form.penjemputNama, form.penjemputHubungan,
+        u.id, waliId, tandaiDiketahui ? waliId : null,
       ],
     );
     izinId = Number(r.insertId);
@@ -1781,7 +1941,7 @@ async function simpanIzinPulang(
   if (efek === 'jadi_hadir') {
     // Murid terbukti ada di sekolah: catat Hadir (manual piket),
     // dengan peringatan yang ditampilkan ke piket sesudah simpan.
-    const { sesiId } = await openDailySession(u, Number(murid.kelas_id), form.tanggal);
+    const { sesiId } = await openDailySession(u, kelasSnapshotId, form.tanggal);
     await q(
       `UPDATE kehadiran SET status = 'HADIR', sumber = 'MANUAL', dicatat_oleh = ?,
          keterangan = ? WHERE sesi_id = ? AND murid_id = ? AND status = 'BELUM_ABSEN'`,
@@ -1799,22 +1959,22 @@ async function simpanIzinPulang(
     catatan.push('Peringatan: penjemput kosong — murid berangkat sendiri. Pastikan itu memang disetujui.');
   }
   if (!waliId) {
-    catatan.push(`Kelas ${murid.kelas_nama} belum punya wali kelas, jadi belum ada yang menandai "diketahui wali".`);
+    catatan.push(`Kelas ${labelKelasIzin} belum punya wali kelas, jadi belum ada yang menandai "diketahui wali".`);
   } else if (!sudahDiketahui && !tandaiDiketahui) {
-    catatan.push(`Wali kelas (${murid.wali_nama}) belum menandai sudah mengetahui; izin tetap sah tercatat.`);
+    catatan.push(`Wali kelas (${waliNama}) belum menandai sudah mengetahui; izin tetap sah tercatat.`);
   }
   await logAktivitas(
     u.id, izinLama ? 'edit_izin_pulang' : 'buat_izin_pulang', 'izin_pulang', izinId,
     izinLama ? { tanggal: tanggalStr(izinLama.tanggal), jam_keluar: String(izinLama.jam_keluar).slice(0, 5), kategori: izinLama.kategori } : null,
     {
-      muridId: form.muridId, tanggal: form.tanggal, jamKeluar: form.jamKeluar,
+      muridId: form.muridId, kelasId: kelasSnapshotId, tanggal: form.tanggal, jamKeluar: form.jamKeluar,
       kategori: form.kategori, efekAbsensi: efek, statusAbsensi: statusDb,
       waliDiketahui: sudahDiketahui || tandaiDiketahui,
     },
   );
   return {
     izinId,
-    pesan: `Izin pulang ${murid.nama} (${murid.nis}, kelas ${murid.kelas_nama}) jam ${form.jamKeluar} tercatat. ${catatan.join(' ')}`.trim(),
+    pesan: `Izin pulang ${murid.nama} (${murid.nis}, kelas ${labelKelasIzin}) jam ${form.jamKeluar} tercatat. ${catatan.join(' ')}`.trim(),
   };
 }
 
@@ -1872,7 +2032,7 @@ function barisIzinHtml(u: User, r: Row, kembali: string, waHtml = ''): string {
   return `<div class="murid-absen"><div class="identitas">
   <b>${esc(r.murid_nama)}</b> ${batal ? '<span class="pill bad">Dibatalkan</span>' : ''}
   <span class="pill">${esc(LABEL_KATEGORI[r.kategori as keyof typeof LABEL_KATEGORI] || r.kategori)}</span><br>
-  <span class="muted">${esc(r.nis)} · Kelas ${esc(r.kelas_nama)} · ${esc(tanggalStr(r.tanggal))}
+  <span class="muted">${esc(r.nis)} · Kelas ${esc(labelKelas({ nama: r.kelas_nama, tahun_ajaran: r.tahun_ajaran, semester: r.semester }))} · ${esc(tanggalStr(r.tanggal))}
   jam ${esc(String(r.jam_keluar).slice(0, 5))}${r.tujuan ? ' · tujuan ' + esc(r.tujuan) : ''}</span><br>
   ${esc(r.alasan)}<br>
   <span class="muted">Penjemput: ${r.penjemput_nama
@@ -1937,7 +2097,7 @@ app.get('/izin-pulang', async ({ user, query }) => {
   const pesan = String((query as any).pesan || '');
   const kelasList = await q<Row>(
     `SELECT k.*, w.nama AS wali_nama FROM kelas k
-     LEFT JOIN users w ON w.id = k.wali_kelas_id ORDER BY k.nama`,
+     LEFT JOIN users w ON w.id = k.wali_kelas_id ORDER BY k.nama, k.tahun_ajaran, k.semester`,
   );
   const piketHariIni = await isPiketOnDuty(u, tanggal);
 
@@ -1948,7 +2108,7 @@ app.get('/izin-pulang', async ({ user, query }) => {
   let waliForm = '';
   if (cari || kelasForm) {
     const muridList = await q<Row>(
-      `SELECT m.id, m.nama, m.nis, k.nama AS kelas_nama, w.nama AS wali_nama,
+      `SELECT m.id, m.nama, m.nis, k.nama AS kelas_nama, k.tahun_ajaran, k.semester, w.nama AS wali_nama,
               kh.status AS status_hari_ini
        FROM murid m JOIN kelas k ON k.id = m.kelas_id
        LEFT JOIN users w ON w.id = k.wali_kelas_id
@@ -1956,16 +2116,16 @@ app.get('/izin-pulang', async ({ user, query }) => {
        LEFT JOIN kehadiran kh ON kh.sesi_id = s.id AND kh.murid_id = m.id
        WHERE m.aktif = 1
        ${cari ? 'AND (m.nama LIKE ? OR m.nis LIKE ?)' : 'AND m.kelas_id = ?'}
-       ORDER BY k.nama, m.nama LIMIT 60`,
+       ORDER BY k.nama, k.tahun_ajaran, k.semester, m.nama LIMIT 60`,
       cari ? [tanggal, `%${cari}%`, `%${cari}%`] : [tanggal, kelasForm],
     );
     opsiMurid = muridList.map((m: any) =>
-      `<option value="${m.id}">${esc(m.nama)} — NIS ${esc(m.nis)} · Kelas ${esc(m.kelas_nama)} · status: ${esc(m.status_hari_ini || 'BELUM_ABSEN')}${m.wali_nama ? ' · wali: ' + esc(m.wali_nama) : ''}</option>`,
+      `<option value="${m.id}">${esc(m.nama)} — NIS ${esc(m.nis)} · Kelas ${esc(labelKelas({ nama: m.kelas_nama, tahun_ajaran: m.tahun_ajaran, semester: m.semester }))} · status: ${esc(m.status_hari_ini || 'BELUM_ABSEN')}${m.wali_nama ? ' · wali: ' + esc(m.wali_nama) : ''}</option>`,
     ).join('') || '<option value="">Tidak ada murid yang cocok</option>';
     if (kelasForm && !cari) {
       const k = kelasList.find((x: any) => Number(x.id) === kelasForm);
       waliForm = k
-        ? `<p class="muted">Wali kelas ${esc(k.nama)}: <b>${esc(k.wali_nama || 'belum ada')}</b> — tampil otomatis, tidak perlu dipilih.</p>`
+        ? `<p class="muted">Wali kelas ${esc(labelKelas(k))}: <b>${esc(k.wali_nama || 'belum ada')}</b> — tampil otomatis, tidak perlu dipilih.</p>`
         : '';
     }
   }
@@ -1977,7 +2137,7 @@ app.get('/izin-pulang', async ({ user, query }) => {
   <form method="get" action="/izin-pulang"><div class="row">
   <div><label>Pilih kelas murid</label><select name="kelasForm" onchange="this.form.submit()">
     <option value="">— pilih kelas —</option>
-    ${kelasList.map((k: any) => `<option value="${k.id}" ${Number(k.id) === kelasForm ? 'selected' : ''}>${esc(k.nama)}</option>`).join('')}
+    ${kelasList.map((k: any) => `<option value="${k.id}" ${Number(k.id) === kelasForm ? 'selected' : ''}>${esc(labelKelas(k))}</option>`).join('')}
   </select></div>
   <div><label>atau cari nama / NIS</label><input name="cari" value="${esc(cari)}" placeholder="ketik nama atau NIS"></div>
   <input type="hidden" name="tanggal" value="${esc(tanggal)}">
@@ -2024,7 +2184,7 @@ app.get('/izin-pulang', async ({ user, query }) => {
 
   const daftar = await q<Row>(
     `SELECT ${PILIH_IZIN} ${GABUNG_IZIN}
-     WHERE ip.tanggal = ? ${kelasId ? 'AND m.kelas_id = ?' : ''}
+     WHERE ip.tanggal = ? ${kelasId ? 'AND COALESCE(ip.kelas_id, m.kelas_id) = ?' : ''}
      ORDER BY ip.jam_keluar, m.nama`,
     kelasId ? [tanggal, kelasId] : [tanggal],
   );
@@ -2039,7 +2199,7 @@ app.get('/izin-pulang', async ({ user, query }) => {
   <form method="get" action="/izin-pulang"><div class="row">
   <div><label>Tanggal</label><input type="date" name="tanggal" value="${esc(tanggal)}"></div>
   <div><label>Kelas</label><select name="kelasId"><option value="">Semua kelas</option>
-  ${kelasList.map((k: any) => `<option value="${k.id}" ${Number(k.id) === kelasId ? 'selected' : ''}>${esc(k.nama)}</option>`).join('')}
+  ${kelasList.map((k: any) => `<option value="${k.id}" ${Number(k.id) === kelasId ? 'selected' : ''}>${esc(labelKelas(k))}</option>`).join('')}
   </select></div></div>
   <div style="margin-top:10px"><button class="btn ghost">Tampilkan riwayat</button></div></form>
   ${daftar.map((r: any) => barisIzinHtml(u, r, `/izin-pulang?tanggal=${tanggal}`, waDaftar.get(Number(r.id)) ?? '')).join('') ||
@@ -2094,7 +2254,7 @@ app.get('/izin-pulang/:id/edit', async ({ user, params }) => {
     return halamanPesanIzin(u, 'Izin Pulang', 'Izin yang sudah dibatalkan tidak bisa diedit.');
   }
   const body = `<h1>Edit Izin Pulang</h1><div class="card">
-  <p><b>${esc(r.murid_nama)}</b> · NIS ${esc(r.nis)} · Kelas ${esc(r.kelas_nama)}
+  <p><b>${esc(r.murid_nama)}</b> · NIS ${esc(r.nis)} · Kelas ${esc(labelKelas({ nama: r.kelas_nama, tahun_ajaran: r.tahun_ajaran, semester: r.semester }))}
   · Wali kelas: <b>${esc(r.wali_nama || 'belum ada')}</b>
   ${r.wali_diketahui_at ? '· <span class="pill ok">Sudah diketahui wali</span>' : ''}</p>
   <form method="post" action="/izin-pulang/${r.id}/edit">
@@ -2244,7 +2404,7 @@ app.get('/izin-pulang/:id/cetak', async ({ user, params }) => {
   <table>
   ${baris('Nama murid', r.murid_nama)}
   ${baris('NIS', r.nis)}
-  ${baris('Kelas', r.kelas_nama)}
+  ${baris('Kelas', labelKelas({ nama: r.kelas_nama, tahun_ajaran: r.tahun_ajaran, semester: r.semester }))}
   ${baris('Tanggal', tanggalIndonesia(tanggal))}
   ${baris('Jam keluar', String(r.jam_keluar).slice(0, 5) + ' WIB')}
   ${baris('Kategori', LABEL_KATEGORI[r.kategori as keyof typeof LABEL_KATEGORI] || r.kategori)}
@@ -2293,7 +2453,7 @@ app.get('/perlu-dihubungi', async ({ user, query }) => {
   const jamBatas = await jamBatasBelumAbsen();
   const piket = await isPiketOnDuty(u, tanggal);
   const kelasWali = u.peran === 'GURU'
-    ? await q<Row>('SELECT id, nama FROM kelas WHERE wali_kelas_id = ? ORDER BY nama', [u.id])
+    ? await q<Row>('SELECT id, nama, tahun_ajaran, semester FROM kelas WHERE wali_kelas_id = ? ORDER BY nama, tahun_ajaran, semester', [u.id])
     : [];
   if (!piket && !kelasWali.length) {
     return halamanPesanWa(u, 'Perlu Dihubungi',
@@ -2303,7 +2463,7 @@ app.get('/perlu-dihubungi', async ({ user, query }) => {
   }
   const lingkupWali = !piket;
   const kelasList = piket
-    ? await q<Row>('SELECT id, nama FROM kelas ORDER BY nama')
+    ? await q<Row>('SELECT id, nama, tahun_ajaran, semester FROM kelas ORDER BY nama, tahun_ajaran, semester')
     : kelasWali;
   const kelasId = Number((query as any).kelasId || 0);
   const filterStatus = ['BELUM_ABSEN', 'ALPA', 'TERLAMBAT'].includes((query as any).status)
@@ -2338,7 +2498,7 @@ app.get('/perlu-dihubungi', async ({ user, query }) => {
     const logMurid = logs.get(Number(s.murid_id)) ?? [];
     return `<div class="murid-absen"><div class="identitas">
     <b>${esc(s.murid_nama)}</b> ${pill}${sudahDihubungiHtml(logMurid)}<br>
-    <span class="muted">NIS ${esc(s.nis)} · Kelas ${esc(s.kelas_nama)}${s.jam_hadir ? ' · tiba ' + esc(String(s.jam_hadir).slice(0, 5)) : ''}</span>
+    <span class="muted">NIS ${esc(s.nis)} · Kelas ${esc(labelKelas({ nama: s.kelas_nama, tahun_ajaran: s.tahun_ajaran, semester: s.semester }))}${s.jam_hadir ? ' · tiba ' + esc(String(s.jam_hadir).slice(0, 5)) : ''}</span>
     ${tombolWaHtml({
       muridId: Number(s.murid_id), jenis: s.status as JenisHubungi,
       ortu: kontak.get(Number(s.murid_id)) ?? [],
@@ -2369,7 +2529,7 @@ app.get('/perlu-dihubungi', async ({ user, query }) => {
     : ''}
   <form method="get" action="/perlu-dihubungi"><div class="row">
   <div><label>Kelas</label><select name="kelasId"><option value="">${lingkupWali ? 'Semua kelas saya' : 'Semua kelas'}</option>
-  ${kelasList.map((k: any) => `<option value="${k.id}" ${Number(k.id) === kelasId ? 'selected' : ''}>${esc(k.nama)}</option>`).join('')}
+  ${kelasList.map((k: any) => `<option value="${k.id}" ${Number(k.id) === kelasId ? 'selected' : ''}>${esc(labelKelas(k))}</option>`).join('')}
   </select></div>
   <div><label>Status</label><select name="status">
     <option value="" ${!filterStatus ? 'selected' : ''}>Semua status</option>
@@ -2502,7 +2662,8 @@ app.get('/wa/hubungi', async ({ user, query, set }) => {
 
   const teks = teksPesanWa({
     jenis, tujuan: tujuan as 'ORTU' | 'MURID', namaTujuan: tujuanNama,
-    namaMurid: murid.nama, kelas: murid.kelas_nama,
+    namaMurid: murid.nama,
+    kelas: izin ? labelKelas({ nama: izin.kelas_nama, tahun_ajaran: izin.tahun_ajaran, semester: izin.semester }) : murid.kelas_nama,
     tanggal: izin ? tanggalStr(izin.tanggal) : tanggal,
     // Teks WA memakai nama sekolah pusat yang tampil (1.10.0),
     // bukan pengaturan lokal nama_sekolah milik kop cetak.
@@ -2798,7 +2959,7 @@ app.get('/admin/kelas', async ({ user, query }) => {
     `SELECT k.*, u.nama AS wali_nama,
        (SELECT COUNT(*) FROM murid m WHERE m.kelas_id = k.id AND m.aktif = 1) AS jumlah_murid
      FROM kelas k LEFT JOIN users u ON u.id = k.wali_kelas_id
-     ORDER BY k.nama`,
+     ORDER BY k.nama, k.tahun_ajaran, k.semester`,
   );
   const kelolaAktif = kelolaMasterLokalAktif();
   const isi = `${kartuPesan(String((query as any).pesan || ''), String((query as any).galat || ''))}
@@ -3272,6 +3433,7 @@ async function penghalangHapusKelas(id: number): Promise<string[]> {
     ['SELECT COUNT(*) AS n FROM sesi_absensi WHERE kelas_id = ?', 'sesi absensi'],
     ['SELECT COUNT(*) AS n FROM jadwal WHERE kelas_id = ?', 'jadwal pelajaran lama'],
     ['SELECT COUNT(*) AS n FROM laporan_harian WHERE kelas_id = ?', 'laporan harian'],
+    ['SELECT COUNT(*) AS n FROM izin_pulang WHERE kelas_id = ?', 'izin pulang'],
   ];
   const alasan: string[] = [];
   for (const [sql, label] of cek) {
