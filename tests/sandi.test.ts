@@ -44,12 +44,12 @@ describe('semua field kata sandi di src memakai fieldSandi', () => {
     }
   });
 
-  test('ganti sandi + tambah pengguna memakai fieldSandi (3 field total)', () => {
+  test('ganti sandi + tambah pengguna + reset sandi memakai fieldSandi (4 field total)', () => {
     const index = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
     const views = readFileSync(new URL('../src/views.ts', import.meta.url), 'utf8');
-    // Login (views) + ganti sandi + tambah pengguna (index).
+    // Login (views) + ganti sandi + tambah pengguna + reset sandi (index).
     expect(views.match(/fieldSandi\('/g)).toHaveLength(1);
-    expect(index.match(/fieldSandi\('/g)).toHaveLength(2);
+    expect(index.match(/fieldSandi\('/g)).toHaveLength(3);
     expect(index).toContain(
       `fieldSandi('name="password" autocomplete="new-password" required minlength="6"')`,
     );
@@ -88,7 +88,7 @@ describe('CSS + JS toggle di layout', () => {
     expect(html).toContain("b.type='button'");
   });
 
-  test('versi 1.15.0', () => {
-    expect(APP_VERSION).toBe('1.15.0');
+  test('versi 1.16.0', () => {
+    expect(APP_VERSION).toBe('1.16.0');
   });
 });

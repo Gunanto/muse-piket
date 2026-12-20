@@ -2553,8 +2553,8 @@ const ADMIN_SUBMENU = [
   { kunci: 'sinkronisasi', label: 'Sinkronisasi', href: '/admin/sinkronisasi', keterangan: 'Tarik data master (kelas, guru, murid, ortu) dari GezyLogin.' },
   { kunci: 'tautan-sso', label: 'Tautan SSO', href: '/admin/tautan-sso', keterangan: 'Tautkan login GezyLogin yang belum dikenal ke pengguna lokal.' },
   { kunci: 'jadwal-piket', label: 'Jadwal Piket', href: '/admin/jadwal-piket', keterangan: 'Atur guru piket per hari, manual atau impor CSV.' },
-  { kunci: 'pengguna', label: 'Pengguna', href: '/admin/pengguna', keterangan: 'Tambah pengguna, daftar pengguna, dan impor murid CSV.' },
-  { kunci: 'kelas', label: 'Kelas', href: '/admin/kelas', keterangan: 'Tambah kelas dan daftar kelas beserta wali kelasnya.' },
+  { kunci: 'pengguna', label: 'Pengguna', href: '/admin/pengguna', keterangan: 'Tambah, ubah, hapus pengguna, daftar pengguna, dan impor murid CSV.' },
+  { kunci: 'kelas', label: 'Kelas', href: '/admin/kelas', keterangan: 'Tambah, ubah, hapus kelas dan daftar kelas beserta wali kelasnya.' },
   { kunci: 'pengaturan', label: 'Pengaturan', href: '/admin/pengaturan', keterangan: 'Jam masuk sekolah, batas terlambat, dan pengaturan aplikasi.' },
 ] as const;
 
@@ -2574,14 +2574,17 @@ function adminHalaman(title: string, u: User, aktif: string, isi: string): Respo
 // Saklar kelola pengguna & kelas lokal (1.15.0): diatur superadmin
 // di Panel Admin GezyLogin > Klien Aplikasi, dibaca GezyPiket dari
 // pusat lewat cache src/sekolah.ts. Baca-saja -> menu Pengguna/Kelas
-// tetap daftar, form tambah/impor disembunyikan dan POST-nya
-// ditolak server. Menu lain (Jadwal Piket, Pengaturan absensi,
-// Tautan SSO, Sinkronisasi) tidak disentuh saklar ini.
+// tetap daftar, form tambah/impor/ubah/hapus disembunyikan dan
+// POST-nya ditolak server (1.16.0). Pengecualian tuas darurat:
+// reset kata sandi dan nonaktifkan/aktifkan akun lokal tetap boleh
+// saat baca-saja. Menu lain (Jadwal Piket, Pengaturan absensi,
+// Tautan SSO, Sinkronisasi) tidak disentuh saklar ini. Belum pernah
+// tahu dari pusat = Aktif, jadi instalasi mandiri tetap bisa CRUD.
 function bannerBacaSajaMaster(): string {
   if (kelolaMasterLokalAktif()) return '';
   const panelPusat = `${ssoConfig().baseUrl}/admin`;
   return `<div class="card"><h2>Baca-saja dari GezyLogin</h2>
-  <p class="muted">Kelola pengguna &amp; kelas lokal sedang <b>baca-saja</b>: daftar di bawah hanya untuk dilihat. Tambah pengguna, impor murid, dan tambah kelas manual dimatikan — data master dikelola di <a href="${esc(panelPusat)}">Panel Admin GezyLogin</a> lalu disinkronkan ke sini. Saklarnya diubah superadmin di Panel Admin GezyLogin &gt; Klien Aplikasi.</p></div>`;
+  <p class="muted">Kelola pengguna &amp; kelas lokal sedang <b>baca-saja</b>: daftar di bawah hanya untuk dilihat. Tambah, ubah, dan hapus pengguna/kelas serta impor murid manual dimatikan — data master dikelola di <a href="${esc(panelPusat)}">Panel Admin GezyLogin</a> lalu disinkronkan ke sini. Saklarnya diubah superadmin di Panel Admin GezyLogin &gt; Klien Aplikasi. <b>Reset kata sandi dan nonaktifkan/aktifkan akun lokal tetap boleh</b> sebagai tuas darurat, lewat tombol Darurat pada baris pengguna.</p></div>`;
 }
 
 /** Penolakan POST kelola master lokal saat baca-saja; null bila aktif. */
@@ -2745,7 +2748,7 @@ async function halamanPengguna(
   u: User,
   opts: { pesan?: string; galat?: string; laporan?: LaporanImpor } = {},
 ): Promise<Response> {
-  const users = await q<Row>('SELECT id, username, nama, peran, aktif, phone FROM users ORDER BY peran, nama');
+  const users = await q<Row>('SELECT id, username, nama, peran, aktif, phone, gezylogin_sub FROM users ORDER BY peran, nama');
   const perPeran = ['ADMIN', 'GURU', 'MURID', 'ORTU']
     .map((p) => `${p} ${users.filter((x: any) => x.peran === p).length}`)
     .join(' · ');
@@ -2769,8 +2772,9 @@ async function halamanPengguna(
   <textarea name="csv" rows="6" placeholder="nis,nama,kelas,L/P&#10;133843832,ALIF NUR HIDAYAT,VII-6,L"></textarea>
   <button class="btn" style="margin-top:10px">Impor Murid</button></form></div>` : ''}
   <div class="card"><h2>Pengguna (${users.length})</h2><p class="muted">${esc(perPeran)}</p>
-  <p class="muted">Nomor HP tampil tersamar dan berasal dari GezyLogin pusat lewat Sinkronisasi (untuk WA Perlu Dihubungi); betulkan nomornya di pusat, bukan di sini.</p>
-  <div class="tabel-gulir"><table>${users.map((x: any) => `<tr><td>${esc(x.nama)}<br><span class="muted">${esc(x.username)} · ${esc(x.peran)} · ${x.phone ? 'HP ' + esc(samarkanNomor(x.phone)) : 'HP belum ada di pusat'}</span></td><td>${x.aktif ? 'Aktif' : 'Nonaktif'}</td></tr>`).join('')}</table></div></div>`;
+  <p class="muted">Nomor HP tampil tersamar dan berasal dari GezyLogin pusat lewat Sinkronisasi (untuk WA Perlu Dihubungi); betulkan nomornya di pusat, bukan di sini. Pengguna bertanda <b>Tertaut pusat</b> datanya ditimpa sinkronisasi berikutnya bila diubah lokal.</p>
+  <div class="tabel-gulir"><table><tr><th>Pengguna</th><th>Status</th><th>Aksi</th></tr>${users.map((x: any) => `<tr><td>${esc(x.nama)}${x.gezylogin_sub ? ' <span class="pill">Tertaut pusat</span>' : ''}<br><span class="muted">${esc(x.username)} · ${esc(x.peran)} · ${x.phone ? 'HP ' + esc(samarkanNomor(x.phone)) : 'HP belum ada di pusat'}</span></td><td>${x.aktif ? 'Aktif' : 'Nonaktif'}</td>
+  <td><a class="btn ghost" href="/admin/pengguna/${x.id}/ubah">${kelolaAktif ? 'Ubah' : 'Darurat'}</a></td></tr>`).join('')}</table></div></div>`;
   return adminHalaman('Pengguna', u, 'pengguna', isi);
 }
 
@@ -2796,15 +2800,16 @@ app.get('/admin/kelas', async ({ user, query }) => {
      FROM kelas k LEFT JOIN users u ON u.id = k.wali_kelas_id
      ORDER BY k.nama`,
   );
+  const kelolaAktif = kelolaMasterLokalAktif();
   const isi = `${kartuPesan(String((query as any).pesan || ''), String((query as any).galat || ''))}
   ${bannerBacaSajaMaster()}
-  ${kelolaMasterLokalAktif() ? `<div class="card"><h2>Tambah kelas</h2>
+  ${kelolaAktif ? `<div class="card"><h2>Tambah kelas</h2>
   <p class="muted">Kelas sebaiknya datang dari Sinkronisasi GezyLogin; tambah manual hanya untuk kelas lokal khusus.</p>
   <form method="post" action="/admin/kelas"><div class="row"><input name="nama" placeholder="Nama kelas, mis. VII-6" required><input name="tahun_ajaran" value="2026/2027"></div><button class="btn" style="margin-top:10px">Tambah kelas</button></form></div>` : ''}
   <div class="card"><h2>Daftar kelas (${kelas.length})</h2>
   ${kelas.length
-    ? `<div class="tabel-gulir"><table><tr><th>Kelas</th><th>Tahun ajaran</th><th>Semester</th><th>Wali kelas</th><th>Murid aktif</th></tr>
-      ${kelas.map((k: any) => `<tr><td>${esc(k.nama)}</td><td>${esc(k.tahun_ajaran ?? '—')}</td><td>${esc(k.semester ?? '—')}</td><td>${esc(k.wali_nama ?? '—')}</td><td>${k.jumlah_murid}</td></tr>`).join('')}
+    ? `<div class="tabel-gulir"><table><tr><th>Kelas</th><th>Tahun ajaran</th><th>Semester</th><th>Wali kelas</th><th>Murid aktif</th>${kelolaAktif ? '<th>Aksi</th>' : ''}</tr>
+      ${kelas.map((k: any) => `<tr><td>${esc(k.nama)}${k.central_id ? ' <span class="pill">Tertaut pusat</span>' : ''}</td><td>${esc(k.tahun_ajaran ?? '—')}</td><td>${esc(k.semester ?? '—')}</td><td>${esc(k.wali_nama ?? '—')}</td><td>${k.jumlah_murid}</td>${kelolaAktif ? `<td><a class="btn ghost" href="/admin/kelas/${k.id}/ubah">Ubah</a></td>` : ''}</tr>`).join('')}
       </table></div>`
     : '<p class="muted">Belum ada kelas. Jalankan Sinkronisasi dulu.</p>'}
   </div>`;
@@ -3199,6 +3204,330 @@ app.post('/admin/pengguna', async ({ user, body, set }) => {
   set.headers.location = `/admin/pengguna?pesan=${encodeURIComponent(`Pengguna ${b.nama} (${b.username}) ditambahkan.`)}`;
   set.status = 302;
   return '';
+});
+
+
+// ---------- Admin: ubah/hapus pengguna & kelas (1.16.0) ----------
+// Melengkapi CRUD lokal supaya GezyPiket utuh dipakai berdiri
+// sendiri tanpa GezyLogin. Saklar baca-saja 1.15.0 mengunci
+// ubah/hapus ini juga; reset kata sandi dan nonaktifkan/aktifkan
+// akun tetap boleh sebagai tuas darurat. Pengguna/kelas tertaut
+// pusat boleh diubah lokal saat saklar Aktif, tetapi diberi tanda:
+// sinkronisasi berikutnya menimpa dari pusat. Hapus hanya untuk
+// baris tanpa riwayat; yang berriwayat ditolak beralasan dan
+// disarankan nonaktifkan (pengguna) — riwayat absensi tidak
+// pernah ikut terhapus diam-diam.
+
+const PERAN_PENGGUNA = ['ADMIN', 'GURU', 'MURID', 'ORTU'] as const;
+
+function kembaliDaftar(set: any, daftar: 'pengguna' | 'kelas', kunci: 'pesan' | 'galat', teks: string): string {
+  set.headers.location = `/admin/${daftar}?${kunci}=${encodeURIComponent(teks)}`;
+  set.status = 302;
+  return '';
+}
+
+function kembaliUbah(set: any, daftar: 'pengguna' | 'kelas', id: number, kunci: 'pesan' | 'galat', teks: string): string {
+  set.headers.location = `/admin/${daftar}/${id}/ubah?${kunci}=${encodeURIComponent(teks)}`;
+  set.status = 302;
+  return '';
+}
+
+async function jumlahAdminAktif(): Promise<number> {
+  const r = await q1<Row>("SELECT COUNT(*) AS n FROM users WHERE peran = 'ADMIN' AND aktif = 1");
+  return Number(r?.n ?? 0);
+}
+
+/**
+ * Alasan pengguna tidak boleh dihapus (riwayat/jabatan yang masih
+ * menempel). Sesi login, log aktivitas, dan riwayat sinkronisasi
+ * tidak memblokir: FK-nya CASCADE/SET NULL dan log tetap terbaca
+ * tanpa penggunanya.
+ */
+async function penghalangHapusPengguna(id: number): Promise<string[]> {
+  const cek: Array<[string, string]> = [
+    ['SELECT COUNT(*) AS n FROM murid WHERE user_id = ?', 'akun murid tertaut ke data murid'],
+    ['SELECT COUNT(*) AS n FROM ortu_murid WHERE ortu_user_id = ?', 'relasi orang tua–murid'],
+    ['SELECT COUNT(*) AS n FROM kelas WHERE wali_kelas_id = ?', 'masih wali kelas'],
+    ['SELECT COUNT(*) AS n FROM jadwal_piket WHERE guru_id = ?', 'jadwal piket'],
+    ['SELECT COUNT(*) AS n FROM jadwal WHERE guru_id = ?', 'jadwal pelajaran lama'],
+    ['SELECT COUNT(*) AS n FROM sesi_absensi WHERE dibuka_oleh = ?', 'sesi absensi yang dibuka'],
+    ['SELECT COUNT(*) AS n FROM kehadiran WHERE dicatat_oleh = ?', 'kehadiran/koreksi yang dicatat'],
+    ['SELECT COUNT(*) AS n FROM izin_pulang WHERE disetujui_oleh = ?', 'izin pulang yang disetujui'],
+    ['SELECT COUNT(*) AS n FROM laporan_harian WHERE wali_kelas_id = ?', 'laporan harian'],
+    ['SELECT COUNT(*) AS n FROM wa_hubungi_log WHERE oleh_user_id = ?', 'catatan WA Perlu Dihubungi'],
+  ];
+  const alasan: string[] = [];
+  for (const [sql, label] of cek) {
+    const r = await q1<Row>(sql, [id]);
+    const n = Number(r?.n ?? 0);
+    if (n > 0) alasan.push(`${label} (${n})`);
+  }
+  return alasan;
+}
+
+/** Alasan kelas tidak boleh dihapus: hanya kelas kosong yang boleh. */
+async function penghalangHapusKelas(id: number): Promise<string[]> {
+  const cek: Array<[string, string]> = [
+    ['SELECT COUNT(*) AS n FROM murid WHERE kelas_id = ?', 'murid'],
+    ['SELECT COUNT(*) AS n FROM sesi_absensi WHERE kelas_id = ?', 'sesi absensi'],
+    ['SELECT COUNT(*) AS n FROM jadwal WHERE kelas_id = ?', 'jadwal pelajaran lama'],
+    ['SELECT COUNT(*) AS n FROM laporan_harian WHERE kelas_id = ?', 'laporan harian'],
+  ];
+  const alasan: string[] = [];
+  for (const [sql, label] of cek) {
+    const r = await q1<Row>(sql, [id]);
+    const n = Number(r?.n ?? 0);
+    if (n > 0) alasan.push(`${label} (${n})`);
+  }
+  return alasan;
+}
+
+app.get('/admin/pengguna/:id/ubah', async ({ user, params, query }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const id = Number(params.id);
+  const target = Number.isInteger(id)
+    ? await q1<Row>('SELECT id, username, nama, peran, aktif, phone, jenis_kelamin, gezylogin_sub FROM users WHERE id = ?', [id])
+    : null;
+  if (!target) return new Response('Pengguna tidak ditemukan', { status: 404 });
+  const kelolaAktif = kelolaMasterLokalAktif();
+  const penghalang = kelolaAktif ? await penghalangHapusPengguna(id) : [];
+  const isi = `${kartuPesan(String((query as any).pesan || ''), String((query as any).galat || ''))}
+  ${bannerBacaSajaMaster()}
+  <p><a href="/admin/pengguna">← Kembali ke daftar pengguna</a></p>
+  ${target.gezylogin_sub ? `<div class="card"><p class="muted">Pengguna ini <b>tertaut pusat</b> (GezyLogin). Ubahan lokal di bawah akan <b>ditimpa sinkronisasi berikutnya</b> dari pusat; betulkan data resminya di Panel Admin GezyLogin.</p></div>` : ''}
+  ${kelolaAktif ? `<div class="card"><h2>Ubah pengguna</h2>
+  <form method="post" action="/admin/pengguna/${id}/ubah"><div class="row">
+  <input name="username" value="${esc(target.username)}" placeholder="Username" required>
+  <input name="nama" value="${esc(target.nama)}" placeholder="Nama" required>
+  <select name="peran">${PERAN_PENGGUNA.map((p) => `<option${p === target.peran ? ' selected' : ''}>${p}</option>`).join('')}</select>
+  <input name="phone" value="${esc(target.phone ?? '')}" placeholder="Nomor HP (boleh kosong)">
+  <select name="jenis_kelamin"><option value="">Jenis kelamin: belum diisi</option><option value="L"${target.jenis_kelamin === 'L' ? ' selected' : ''}>Laki-laki</option><option value="P"${target.jenis_kelamin === 'P' ? ' selected' : ''}>Perempuan</option></select>
+  </div><button class="btn" style="margin-top:10px">Simpan perubahan</button></form></div>` : ''}
+  <div class="card"><h2>Reset kata sandi</h2>
+  <p class="muted">Kata sandi baru wajib diganti pengguna saat login berikutnya; sesi login lamanya dicabut.${kelolaAktif ? '' : ' Tetap boleh saat baca-saja sebagai tuas darurat.'}</p>
+  <form method="post" action="/admin/pengguna/${id}/reset-sandi"
+    data-pesan="Reset kata sandi ${esc(target.nama)} (${esc(target.username)})? Sesi login lamanya dicabut dan ia wajib mengganti kata sandi saat login berikutnya."
+    onsubmit="return confirm(this.dataset.pesan)"><div class="row">
+  ${fieldSandi('name="password" placeholder="Kata sandi baru (minimal 6 karakter)" autocomplete="new-password" required')}
+  </div><button class="btn" style="margin-top:10px">Reset kata sandi</button></form></div>
+  <div class="card"><h2>${target.aktif ? 'Nonaktifkan' : 'Aktifkan'} akun</h2>
+  <p class="muted">Status sekarang: <b>${target.aktif ? 'Aktif' : 'Nonaktif'}</b>.${target.aktif ? ' Pengguna nonaktif tidak bisa login; riwayatnya tetap utuh.' : ' Pengguna aktif kembali bisa login.'}${kelolaAktif ? '' : ' Tetap boleh saat baca-saja sebagai tuas darurat.'}</p>
+  <form method="post" action="/admin/pengguna/${id}/aktif"
+    data-pesan="${target.aktif ? 'Nonaktifkan' : 'Aktifkan'} akun ${esc(target.nama)} (${esc(target.username)})?"
+    onsubmit="return confirm(this.dataset.pesan)">
+  <input type="hidden" name="aktif" value="${target.aktif ? '0' : '1'}">
+  <button class="btn ${target.aktif ? 'danger' : ''}">${target.aktif ? 'Nonaktifkan akun' : 'Aktifkan akun'}</button></form></div>
+  ${kelolaAktif ? `<div class="card"><h2>Hapus pengguna</h2>
+  ${penghalang.length
+    ? `<p class="muted">Pengguna ini <b>tidak bisa dihapus</b> karena masih punya: ${esc(penghalang.join(', '))}. Nonaktifkan akunnya saja supaya riwayat tetap utuh.</p>`
+    : `<p class="muted">Pengguna ini belum punya riwayat, jadi boleh dihapus permanen. Tindakan ini tidak bisa dibatalkan.</p>
+  <form method="post" action="/admin/pengguna/${id}/hapus"
+    data-pesan="Hapus permanen pengguna ${esc(target.nama)} (${esc(target.username)})? Tindakan ini tidak bisa dibatalkan."
+    onsubmit="return confirm(this.dataset.pesan)">
+  <button class="btn danger">Hapus pengguna</button></form>`}
+  </div>` : ''}`;
+  return adminHalaman(`Ubah Pengguna: ${target.nama}`, u, 'pengguna', isi);
+});
+
+app.post('/admin/pengguna/:id/ubah', async ({ user, params, body, set }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const tolak = tolakBacaSajaMaster(u);
+  if (tolak) return tolak;
+  const id = Number(params.id);
+  const target = Number.isInteger(id) ? await q1<Row>('SELECT * FROM users WHERE id = ?', [id]) : null;
+  if (!target) return kembaliDaftar(set, 'pengguna', 'galat', 'Pengguna tidak ditemukan.');
+  const b = body as any;
+  const username = String(b.username || '').trim();
+  const nama = String(b.nama || '').trim();
+  const peran = String(b.peran || '');
+  const phone = String(b.phone || '').trim() || null;
+  const jenisKelamin = ['L', 'P'].includes(String(b.jenis_kelamin || '')) ? String(b.jenis_kelamin) : null;
+  if (!username || !nama) return kembaliUbah(set, 'pengguna', id, 'galat', 'Username dan nama wajib diisi.');
+  if (!(PERAN_PENGGUNA as readonly string[]).includes(peran)) {
+    return kembaliUbah(set, 'pengguna', id, 'galat', 'Peran tidak dikenal.');
+  }
+  const bentrok = await q1<Row>('SELECT id, nama FROM users WHERE username = ? AND id <> ?', [username, id]);
+  if (bentrok) {
+    return kembaliUbah(set, 'pengguna', id, 'galat', `Username ${username} sudah dipakai ${bentrok.nama}; pilih username lain.`);
+  }
+  if (target.peran === 'ADMIN' && peran !== 'ADMIN') {
+    if (id === u.id) {
+      return kembaliUbah(set, 'pengguna', id, 'galat', 'Anda tidak bisa menurunkan peran admin Anda sendiri; minta admin lain yang mengubahnya.');
+    }
+    if (target.aktif && (await jumlahAdminAktif()) <= 1) {
+      return kembaliUbah(set, 'pengguna', id, 'galat', 'Ini admin aktif terakhir; angkat admin lain dulu sebelum menurunkan perannya.');
+    }
+  }
+  await q(
+    'UPDATE users SET username = ?, nama = ?, peran = ?, phone = ?, jenis_kelamin = ? WHERE id = ?',
+    [username, nama, peran, phone, jenisKelamin, id],
+  );
+  if (peran !== target.peran) {
+    // Peran berubah: sesi lama dicabut supaya hak barunya berlaku
+    // bersih sejak login berikutnya.
+    await q('DELETE FROM sessions WHERE user_id = ?', [id]);
+  }
+  await logAktivitas(u.id, 'ubah_pengguna', 'users', id,
+    { username: target.username, nama: target.nama, peran: target.peran, phone: target.phone, jenis_kelamin: target.jenis_kelamin },
+    { username, nama, peran, phone, jenis_kelamin: jenisKelamin });
+  return kembaliDaftar(set, 'pengguna', 'pesan',
+    `Pengguna ${nama} (${username}) diperbarui.${target.gezylogin_sub ? ' Catatan: pengguna tertaut pusat, sinkronisasi berikutnya menimpa dari GezyLogin.' : ''}`);
+});
+
+app.post('/admin/pengguna/:id/hapus', async ({ user, params, set }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const tolak = tolakBacaSajaMaster(u);
+  if (tolak) return tolak;
+  const id = Number(params.id);
+  const target = Number.isInteger(id) ? await q1<Row>('SELECT * FROM users WHERE id = ?', [id]) : null;
+  if (!target) return kembaliDaftar(set, 'pengguna', 'galat', 'Pengguna tidak ditemukan.');
+  if (id === u.id) {
+    return kembaliUbah(set, 'pengguna', id, 'galat', 'Anda tidak bisa menghapus akun Anda sendiri.');
+  }
+  if (target.peran === 'ADMIN' && target.aktif && (await jumlahAdminAktif()) <= 1) {
+    return kembaliUbah(set, 'pengguna', id, 'galat', 'Ini admin aktif terakhir; angkat admin lain dulu sebelum menghapusnya.');
+  }
+  const penghalang = await penghalangHapusPengguna(id);
+  if (penghalang.length) {
+    return kembaliUbah(set, 'pengguna', id, 'galat',
+      `Pengguna ${target.nama} tidak bisa dihapus karena masih punya: ${penghalang.join(', ')}. Nonaktifkan akunnya saja supaya riwayat tetap utuh.`);
+  }
+  await logAktivitas(u.id, 'hapus_pengguna', 'users', id,
+    { username: target.username, nama: target.nama, peran: target.peran }, null);
+  await q('DELETE FROM users WHERE id = ?', [id]);
+  return kembaliDaftar(set, 'pengguna', 'pesan', `Pengguna ${target.nama} (${target.username}) dihapus.`);
+});
+
+// Tuas darurat: reset sandi + aktif/nonaktif TIDAK dikunci saklar.
+app.post('/admin/pengguna/:id/reset-sandi', async ({ user, params, body, set }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const id = Number(params.id);
+  const target = Number.isInteger(id) ? await q1<Row>('SELECT * FROM users WHERE id = ?', [id]) : null;
+  if (!target) return kembaliDaftar(set, 'pengguna', 'galat', 'Pengguna tidak ditemukan.');
+  const pw = String((body as any).password || '');
+  if (pw.length < 6) {
+    return kembaliUbah(set, 'pengguna', id, 'galat', 'Kata sandi baru minimal 6 karakter.');
+  }
+  await q('UPDATE users SET password_hash = ?, harus_ganti_sandi = 1 WHERE id = ?', [await hashPassword(pw), id]);
+  await q('DELETE FROM sessions WHERE user_id = ?', [id]);
+  await logAktivitas(u.id, 'reset_sandi_pengguna', 'users', id, null, { username: target.username });
+  return kembaliDaftar(set, 'pengguna', 'pesan',
+    `Kata sandi ${target.nama} (${target.username}) direset; ia wajib menggantinya saat login berikutnya.`);
+});
+
+app.post('/admin/pengguna/:id/aktif', async ({ user, params, body, set }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const id = Number(params.id);
+  const target = Number.isInteger(id) ? await q1<Row>('SELECT * FROM users WHERE id = ?', [id]) : null;
+  if (!target) return kembaliDaftar(set, 'pengguna', 'galat', 'Pengguna tidak ditemukan.');
+  const aktif = String((body as any).aktif || '') === '1' ? 1 : 0;
+  if (!aktif) {
+    if (id === u.id) {
+      return kembaliUbah(set, 'pengguna', id, 'galat', 'Anda tidak bisa menonaktifkan akun Anda sendiri.');
+    }
+    if (target.peran === 'ADMIN' && target.aktif && (await jumlahAdminAktif()) <= 1) {
+      return kembaliUbah(set, 'pengguna', id, 'galat', 'Ini admin aktif terakhir; angkat admin lain dulu sebelum menonaktifkannya.');
+    }
+  }
+  await q('UPDATE users SET aktif = ? WHERE id = ?', [aktif, id]);
+  if (!aktif) await q('DELETE FROM sessions WHERE user_id = ?', [id]);
+  await logAktivitas(u.id, aktif ? 'aktifkan_pengguna' : 'nonaktifkan_pengguna', 'users', id,
+    { aktif: Number(target.aktif) }, { aktif, username: target.username });
+  return kembaliDaftar(set, 'pengguna', 'pesan',
+    `Akun ${target.nama} (${target.username}) ${aktif ? 'diaktifkan kembali' : 'dinonaktifkan'}.`);
+});
+
+app.get('/admin/kelas/:id/ubah', async ({ user, params, query }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const id = Number(params.id);
+  const target = Number.isInteger(id)
+    ? await q1<Row>(
+        `SELECT k.*, (SELECT COUNT(*) FROM murid m WHERE m.kelas_id = k.id AND m.aktif = 1) AS jumlah_murid
+         FROM kelas k WHERE k.id = ?`, [id])
+    : null;
+  if (!target) return new Response('Kelas tidak ditemukan', { status: 404 });
+  const kelolaAktif = kelolaMasterLokalAktif();
+  const guru = await q<Row>(
+    "SELECT id, username, nama FROM users WHERE peran = 'GURU' AND (aktif = 1 OR id = ?) ORDER BY nama",
+    [target.wali_kelas_id ?? 0],
+  );
+  const penghalang = kelolaAktif ? await penghalangHapusKelas(id) : [];
+  const isi = `${kartuPesan(String((query as any).pesan || ''), String((query as any).galat || ''))}
+  ${bannerBacaSajaMaster()}
+  <p><a href="/admin/kelas">← Kembali ke daftar kelas</a></p>
+  ${target.central_id ? `<div class="card"><p class="muted">Kelas ini <b>tertaut pusat</b> (GezyLogin). Ubahan lokal di bawah akan <b>ditimpa sinkronisasi berikutnya</b> dari pusat; betulkan data resminya di Panel Admin GezyLogin.</p></div>` : ''}
+  ${kelolaAktif ? `<div class="card"><h2>Ubah kelas</h2>
+  <p class="muted">${target.jumlah_murid} murid aktif di kelas ini.</p>
+  <form method="post" action="/admin/kelas/${id}/ubah"><div class="row">
+  <input name="nama" value="${esc(target.nama)}" placeholder="Nama kelas, mis. VII-6" required>
+  <input name="tahun_ajaran" value="${esc(target.tahun_ajaran ?? '')}" placeholder="Tahun ajaran, mis. 2026/2027">
+  <input name="semester" value="${esc(target.semester ?? '')}" placeholder="Semester (boleh kosong)">
+  <select name="wali_kelas_id"><option value="">Wali kelas: belum ada</option>${guru.map((g: any) => `<option value="${g.id}"${Number(target.wali_kelas_id) === Number(g.id) ? ' selected' : ''}>${esc(g.nama)} (${esc(g.username)})</option>`).join('')}</select>
+  </div><button class="btn" style="margin-top:10px">Simpan perubahan</button></form></div>
+  <div class="card"><h2>Hapus kelas</h2>
+  ${penghalang.length
+    ? `<p class="muted">Kelas ini <b>tidak bisa dihapus</b> karena masih berisi: ${esc(penghalang.join(', '))}. Hanya kelas kosong tanpa murid dan tanpa sesi absensi yang boleh dihapus.</p>`
+    : `<p class="muted">Kelas ini kosong (tanpa murid dan tanpa sesi absensi), jadi boleh dihapus permanen. Tindakan ini tidak bisa dibatalkan.</p>
+  <form method="post" action="/admin/kelas/${id}/hapus"
+    data-pesan="Hapus permanen kelas ${esc(target.nama)}? Tindakan ini tidak bisa dibatalkan."
+    onsubmit="return confirm(this.dataset.pesan)">
+  <button class="btn danger">Hapus kelas</button></form>`}
+  </div>` : ''}`;
+  return adminHalaman(`Ubah Kelas: ${target.nama}`, u, 'kelas', isi);
+});
+
+app.post('/admin/kelas/:id/ubah', async ({ user, params, body, set }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const tolak = tolakBacaSajaMaster(u);
+  if (tolak) return tolak;
+  const id = Number(params.id);
+  const target = Number.isInteger(id) ? await q1<Row>('SELECT * FROM kelas WHERE id = ?', [id]) : null;
+  if (!target) return kembaliDaftar(set, 'kelas', 'galat', 'Kelas tidak ditemukan.');
+  const b = body as any;
+  const nama = String(b.nama || '').trim();
+  const tahunAjaran = String(b.tahun_ajaran || '').trim() || target.tahun_ajaran;
+  const semester = String(b.semester || '').trim() || null;
+  const waliId = Number(b.wali_kelas_id) || null;
+  if (!nama) return kembaliUbah(set, 'kelas', id, 'galat', 'Nama kelas wajib diisi.');
+  if (waliId !== null) {
+    const wali = await q1<Row>("SELECT id, nama FROM users WHERE id = ? AND peran = 'GURU'", [waliId]);
+    if (!wali) return kembaliUbah(set, 'kelas', id, 'galat', 'Wali kelas harus guru yang terdaftar; pilih dari daftar nama.');
+  }
+  await q(
+    'UPDATE kelas SET nama = ?, tahun_ajaran = ?, semester = ?, wali_kelas_id = ? WHERE id = ?',
+    [nama, tahunAjaran, semester, waliId, id],
+  );
+  await logAktivitas(u.id, 'ubah_kelas', 'kelas', id,
+    { nama: target.nama, tahun_ajaran: target.tahun_ajaran, semester: target.semester, wali_kelas_id: target.wali_kelas_id },
+    { nama, tahun_ajaran: tahunAjaran, semester, wali_kelas_id: waliId });
+  return kembaliDaftar(set, 'kelas', 'pesan',
+    `Kelas ${nama} diperbarui.${target.central_id ? ' Catatan: kelas tertaut pusat, sinkronisasi berikutnya menimpa dari GezyLogin.' : ''}`);
+});
+
+app.post('/admin/kelas/:id/hapus', async ({ user, params, set }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const tolak = tolakBacaSajaMaster(u);
+  if (tolak) return tolak;
+  const id = Number(params.id);
+  const target = Number.isInteger(id) ? await q1<Row>('SELECT * FROM kelas WHERE id = ?', [id]) : null;
+  if (!target) return kembaliDaftar(set, 'kelas', 'galat', 'Kelas tidak ditemukan.');
+  const penghalang = await penghalangHapusKelas(id);
+  if (penghalang.length) {
+    return kembaliUbah(set, 'kelas', id, 'galat',
+      `Kelas ${target.nama} tidak bisa dihapus karena masih berisi: ${penghalang.join(', ')}. Hanya kelas kosong yang boleh dihapus.`);
+  }
+  await logAktivitas(u.id, 'hapus_kelas', 'kelas', id,
+    { nama: target.nama, tahun_ajaran: target.tahun_ajaran }, null);
+  await q('DELETE FROM kelas WHERE id = ?', [id]);
+  return kembaliDaftar(set, 'kelas', 'pesan', `Kelas ${target.nama} dihapus.`);
 });
 
 app.post('/admin/piket', async ({ user, body, set }) => {

@@ -76,7 +76,7 @@ describe('nama sekolah tampil + cache persisten', () => {
     expect(layout('Beranda', guru, '')).toContain(
       `<footer class="footer"><div>© 2026 GezyTech App · Dikembangkan oleh PakGun</div><div>Versi ${APP_VERSION}</div></footer>`,
     );
-    expect(APP_VERSION).toBe('1.15.0');
+    expect(APP_VERSION).toBe('1.16.0');
   });
 
   test('nama + footer pusat tampil di sidebar/header/login/footer (ter-escape)', async () => {
@@ -92,9 +92,9 @@ describe('nama sekolah tampil + cache persisten', () => {
     expect(loginPage()).toContain('SMP &lt;Pusat&gt; Uji — masuk dengan akun GezyLogin');
     // Baris pertama footer dari pusat; baris Versi tetap versi aplikasi.
     expect(html).toContain(
-      '<footer class="footer"><div>© 2027 &lt;Gezy&gt; Uji</div><div>Versi 1.15.0</div></footer>',
+      '<footer class="footer"><div>© 2027 &lt;Gezy&gt; Uji</div><div>Versi 1.16.0</div></footer>',
     );
-    expect(loginPage()).toContain('<div>© 2027 &lt;Gezy&gt; Uji</div><div>Versi 1.15.0</div>');
+    expect(loginPage()).toContain('<div>© 2027 &lt;Gezy&gt; Uji</div><div>Versi 1.16.0</div>');
     expect(html).not.toContain('SMP <Pusat>');
     expect(html).not.toContain('<Gezy>');
   });
@@ -344,8 +344,11 @@ describe('saklar kelola master lokal (1.15.0)', () => {
 
   test('penjaga POST baca-saja terpasang di rute kelola manual', () => {
     const index = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
-    // Tiga rute form admin memakai penjaga yang sama.
-    expect(index.match(/const tolak = tolakBacaSajaMaster\(u\);/g)).toHaveLength(3);
+    // Rute form admin memakai penjaga yang sama: tambah kelas,
+    // tambah pengguna, impor murid, ubah/hapus pengguna, ubah/hapus
+    // kelas (1.16.0). Reset sandi + aktif/nonaktif sengaja tanpa
+    // penjaga (tuas darurat).
+    expect(index.match(/const tolak = tolakBacaSajaMaster\(u\);/g)).toHaveLength(7);
     // Impor API murid juga ditolak saat baca-saja.
     expect(index).toContain("app.post('/api/murid/import'");
     expect(index).toContain('impor murid manual ditolak');
