@@ -450,6 +450,30 @@ async function revokeSessions(ctx: Ctx, userId: number) {
 }
 
 /**
+ * Pesan Baris Gagal bentrok tautan pengguna (1.17.2, pola GezyDafnil
+ * 1.1.4): sebutkan baris lokal persisnya (username lokal, nama lokal,
+ * akun pusat pemegang tautan) dan jalur pencocokannya, supaya admin
+ * tahu baris mana yang dilepas tautannya dengan tombol Lepas tautan
+ * di Admin > Pengguna / Admin > Tautan SSO. NIP pusat yang berbeda
+ * dari username pusat ikut disebut bila Directory mengirimnya.
+ */
+export function pesanBentrokTautanPengguna(
+  profile: { name: string; username: string; identities?: { type: string; value: string }[] },
+  lokal: Row, // baris users lokal: username, nama, gezylogin_sub
+  jalur: string,
+): string {
+  const nip = profile.identities?.find((i) => i.type === 'NIP')?.value?.trim();
+  const nipPusat = nip && nip !== profile.username ? `, NIP pusat ${nip}` : '';
+  return (
+    `Pengguna pusat ${profile.name} (username ${profile.username}${nipPusat}) bentrok dengan ` +
+    `baris lokal username "${lokal.username}" (nama lokal ${lokal.nama}) yang sudah tertaut ke akun ` +
+    `GezyLogin lain (akun pusat #${lokal.gezylogin_sub}), cocok lewat ${jalur}. ` +
+    `Tidak diubah — lepas tautan baris lokal "${lokal.username}" dengan tombol Lepas tautan di ` +
+    `Admin > Pengguna (atau Admin > Tautan SSO, daftar Sudah tertaut), lalu sinkronkan lagi.`
+  );
+}
+
+/**
  * Upsert satu pengguna lokal dari profil pusat. Mengembalikan baris
  * lokal (snapshot) atau null bila dilewati/gagal (sudah dicatat).
  * peranTarget menentukan peran lokal yang wajib; baris lokal ber-peran
@@ -471,7 +495,7 @@ async function upsertUser(
   if (row && row.gezylogin_sub && row.gezylogin_sub !== sub) {
     ctx.errors.push({
       entitas: grup, kunci: profile.username,
-      pesan: `Username ${profile.username} di GezyPiket sudah tertaut ke akun GezyLogin lain (${row.nama}). Tidak diubah — betulkan dulu tautannya di Admin > Tautan SSO.`,
+      pesan: pesanBentrokTautanPengguna(profile, row, `username pusat ${profile.username}`),
     });
     bump(ctx.counts, grup, 'gagal');
     return null;
@@ -1123,7 +1147,13 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
         if (userRow && userRow.gezylogin_sub && userRow.gezylogin_sub !== sub) {
           errors.push({
             entitas: 'murid', kunci: profile.username,
-            pesan: `Akun GezyPiket ${userRow.username} sudah tertaut ke akun GezyLogin lain. Akun murid ${profile.name} tidak diubah.`,
+            pesan: pesanBentrokTautanPengguna(
+              profile,
+              userRow,
+              userRow.username === profile.username
+                ? `username pusat ${profile.username}`
+                : 'tautan akun ke data murid lokal',
+            ),
           });
           bump(counts, 'murid', 'gagal');
           continue;

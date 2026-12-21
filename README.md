@@ -104,6 +104,20 @@ Pemetaan akun, tanpa pembuatan akun otomatis (tanpa JIT):
    (dropdown nama + username + peran, validasi peran cocok), atau
    menolaknya. Sesudah ditautkan, login SSO berikutnya langsung masuk.
 
+**Lepas tautan SSO (1.17.2)**: pengguna tertaut pusat tampil beserta
+akun pusatnya (`akun pusat #<sub>`) di **Admin → Pengguna**, daftar
+**Sudah tertaut** di **Admin → Tautan SSO**, dan halaman
+Ubah/Darurat pengguna. Tombol **Lepas tautan** (konfirmasi dua
+langkah, khusus admin, tetap boleh saat saklar master baca-saja)
+mengosongkan `users.gezylogin_sub`, mencabut sesi pengguna itu, dan
+tercatat di log aktivitas (`lepas_tautan_sso`) — tanpa migrasi.
+Ini membetulkan Baris Gagal sinkronisasi "sudah tertaut ke akun
+GezyLogin lain": pesan Baris Gagal kini menyebut baris lokal persisnya
+(username + nama lokal + akun pusat pemegang tautan + jalur cocok
+username/tautan murid, NIP pusat bila berbeda dari username) dan
+menunjuk tombol itu; sesudah dilepas, sinkronkan lagi supaya baris
+itu tertaut ke akun pusat yang benar.
+
 Urutan deploy SSO: GezyPiket dulu (pull, `bun install`,
 `bun run migrate` untuk migrasi 004, isi `.env` bila menyimpang dari
 bawaan, restart), baru GezyLogin (pull, restart, `bun seed.ts` supaya
@@ -413,7 +427,8 @@ Tugas admin dipecah jadi sub-menu. `/admin` adalah landing berisi
 6 kartu tautan; sub-nav tampil di semua halaman admin:
 
 1. **Sinkronisasi** (`/admin/sinkronisasi`) — data master GezyLogin.
-2. **Tautan SSO** (`/admin/tautan-sso`) — antrean tautan login.
+2. **Tautan SSO** (`/admin/tautan-sso`) — antrean tautan login +
+   daftar Sudah tertaut berakun pusat dengan tombol Lepas tautan.
 3. **Jadwal Piket** (`/admin/jadwal-piket`) — form piket, impor CSV,
    tabel piket.
 4. **Pengguna** (`/admin/pengguna`) — tambah pengguna, daftar

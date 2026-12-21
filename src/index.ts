@@ -2721,7 +2721,7 @@ app.get('/wa/hubungi', async ({ user, query, set }) => {
 
 const ADMIN_SUBMENU = [
   { kunci: 'sinkronisasi', label: 'Sinkronisasi', href: '/admin/sinkronisasi', keterangan: 'Tarik data master (kelas, guru, murid, ortu) dari GezyLogin.' },
-  { kunci: 'tautan-sso', label: 'Tautan SSO', href: '/admin/tautan-sso', keterangan: 'Tautkan login GezyLogin yang belum dikenal ke pengguna lokal.' },
+  { kunci: 'tautan-sso', label: 'Tautan SSO', href: '/admin/tautan-sso', keterangan: 'Tautkan login GezyLogin yang belum dikenal ke pengguna lokal, atau lepas tautan yang salah.' },
   { kunci: 'jadwal-piket', label: 'Jadwal Piket', href: '/admin/jadwal-piket', keterangan: 'Atur guru piket per hari, manual atau impor CSV.' },
   { kunci: 'pengguna', label: 'Pengguna', href: '/admin/pengguna', keterangan: 'Tambah, ubah, hapus pengguna, daftar pengguna, dan impor murid CSV.' },
   { kunci: 'kelas', label: 'Kelas', href: '/admin/kelas', keterangan: 'Tambah, ubah, hapus kelas dan daftar kelas beserta wali kelasnya.' },
@@ -2754,7 +2754,7 @@ function bannerBacaSajaMaster(): string {
   if (kelolaMasterLokalAktif()) return '';
   const panelPusat = `${ssoConfig().baseUrl}/admin`;
   return `<div class="card"><h2>Baca-saja dari GezyLogin</h2>
-  <p class="muted">Kelola pengguna &amp; kelas lokal sedang <b>baca-saja</b>: daftar di bawah hanya untuk dilihat. Tambah, ubah, dan hapus pengguna/kelas serta impor murid manual dimatikan — data master dikelola di <a href="${esc(panelPusat)}">Panel Admin GezyLogin</a> lalu disinkronkan ke sini. Saklarnya diubah superadmin di Panel Admin GezyLogin &gt; Klien Aplikasi. <b>Reset kata sandi dan nonaktifkan/aktifkan akun lokal tetap boleh</b> sebagai tuas darurat, lewat tombol Darurat pada baris pengguna.</p></div>`;
+  <p class="muted">Kelola pengguna &amp; kelas lokal sedang <b>baca-saja</b>: daftar di bawah hanya untuk dilihat. Tambah, ubah, dan hapus pengguna/kelas serta impor murid manual dimatikan — data master dikelola di <a href="${esc(panelPusat)}">Panel Admin GezyLogin</a> lalu disinkronkan ke sini. Saklarnya diubah superadmin di Panel Admin GezyLogin &gt; Klien Aplikasi. <b>Reset kata sandi dan nonaktifkan/aktifkan akun lokal tetap boleh</b> sebagai tuas darurat, lewat tombol Darurat pada baris pengguna. <b>Lepas tautan SSO juga tetap boleh</b> pada baris pengguna tertaut pusat.</p></div>`;
 }
 
 /** Penolakan POST kelola master lokal saat baca-saja; null bila aktif. */
@@ -2770,6 +2770,47 @@ function tolakBacaSajaMaster(u: User): Response | null {
 
 function kartuPesan(pesan: string, galat: string): string {
   return `${pesan ? `<div class="card"><p style="color:var(--ok)">${esc(pesan)}</p></div>` : ''}${galat ? `<div class="card"><p style="color:var(--bad)">${esc(galat)}</p></div>` : ''}`;
+}
+
+// Lepas tautan SSO (1.17.2, pola GezyDafnil 1.1.3): pengguna tertaut
+// pusat tampil beserta akun pusatnya (gezylogin_sub) di daftar
+// Pengguna dan daftar Sudah tertaut Tautan SSO, dengan tombol Lepas
+// tautan konfirmasi dua langkah — klik pertama mempersenjatai tombol
+// (tetap bisa ditekan, tidak pernah disabled), klik kedua benar-benar
+// mengirim form. Melepas tautan membetulkan Baris Gagal sinkronisasi
+// "sudah tertaut ke akun GezyLogin lain": sesudah dilepas,
+// sinkronisasi berikutnya menautkan baris itu ke akun pusat yang
+// benar. Tetap boleh saat saklar master baca-saja (tuas darurat admin,
+// seperti reset sandi/nonaktifkan).
+function formLepasTautan(x: any, kembali: 'pengguna' | 'tautan-sso'): string {
+  if (!x.gezylogin_sub) return '';
+  return `<form method="post" action="/admin/pengguna/${x.id}/lepas-tautan"
+    onsubmit="return konfirmasiLepasTautan(this.querySelector('button'))">
+    <input type="hidden" name="kembali" value="${kembali}">
+    <button class="btn ghost" data-username="${esc(x.username)}">Lepas tautan</button></form>`;
+}
+
+function skripLepasTautan(): string {
+  return `<script>
+function konfirmasiLepasTautan(btn) {
+  if (btn.dataset.siap !== '1') {
+    btn.dataset.siap = '1';
+    btn.textContent = 'Yakin lepas tautan ' + btn.dataset.username + '? Klik lagi';
+    btn.classList.add('danger');
+    btn.classList.remove('ghost');
+    setTimeout(function () {
+      if (btn.isConnected) {
+        btn.dataset.siap = '';
+        btn.textContent = 'Lepas tautan';
+        btn.classList.remove('danger');
+        btn.classList.add('ghost');
+      }
+    }, 8000);
+    return false;
+  }
+  return true;
+}
+</script>`;
 }
 
 function laporanImporHtml(judul: string, laporan: LaporanImpor): string {
@@ -2942,9 +2983,9 @@ async function halamanPengguna(
   <textarea name="csv" rows="6" placeholder="nis,nama,kelas,L/P&#10;133843832,ALIF NUR HIDAYAT,VII-6,L"></textarea>
   <button class="btn" style="margin-top:10px">Impor Murid</button></form></div>` : ''}
   <div class="card"><h2>Pengguna (${users.length})</h2><p class="muted">${esc(perPeran)}</p>
-  <p class="muted">Nomor HP tampil tersamar dan berasal dari GezyLogin pusat lewat Sinkronisasi (untuk WA Perlu Dihubungi); betulkan nomornya di pusat, bukan di sini. Pengguna bertanda <b>Tertaut pusat</b> datanya ditimpa sinkronisasi berikutnya bila diubah lokal.</p>
-  <div class="tabel-gulir"><table><tr><th>Pengguna</th><th>Status</th><th>Aksi</th></tr>${users.map((x: any) => `<tr><td>${esc(x.nama)}${x.gezylogin_sub ? ' <span class="pill">Tertaut pusat</span>' : ''}<br><span class="muted">${esc(x.username)} · ${esc(x.peran)} · ${x.phone ? 'HP ' + esc(samarkanNomor(x.phone)) : 'HP belum ada di pusat'}</span></td><td>${x.aktif ? 'Aktif' : 'Nonaktif'}</td>
-  <td><a class="btn ghost" href="/admin/pengguna/${x.id}/ubah">${kelolaAktif ? 'Ubah' : 'Darurat'}</a></td></tr>`).join('')}</table></div></div>`;
+  <p class="muted">Nomor HP tampil tersamar dan berasal dari GezyLogin pusat lewat Sinkronisasi (untuk WA Perlu Dihubungi); betulkan nomornya di pusat, bukan di sini. Pengguna bertanda <b>Tertaut pusat</b> datanya ditimpa sinkronisasi berikutnya bila diubah lokal; akun pusatnya tampil sebagai <b>akun pusat #…</b> supaya bisa dicocokkan dengan pesan Baris Gagal sinkronisasi. Tautan yang salah (Baris Gagal &quot;sudah tertaut ke akun GezyLogin lain&quot;) dibetulkan dengan tombol <b>Lepas tautan</b> pada barisnya — sesi pengguna itu dicabut, lalu sinkronkan lagi. Melepas tautan diri sendiri mencabut sesi Anda juga.</p>
+  <div class="tabel-gulir"><table><tr><th>Pengguna</th><th>Status</th><th>Aksi</th></tr>${users.map((x: any) => `<tr><td>${esc(x.nama)}${x.gezylogin_sub ? ' <span class="pill">Tertaut pusat</span>' : ''}<br><span class="muted">${esc(x.username)} · ${esc(x.peran)}${x.gezylogin_sub ? ` · akun pusat #${esc(x.gezylogin_sub)}` : ''} · ${x.phone ? 'HP ' + esc(samarkanNomor(x.phone)) : 'HP belum ada di pusat'}</span></td><td>${x.aktif ? 'Aktif' : 'Nonaktif'}</td>
+  <td><div class="aksi-baris"><a class="btn ghost" href="/admin/pengguna/${x.id}/ubah">${kelolaAktif ? 'Ubah' : 'Darurat'}</a>${formLepasTautan(x, 'pengguna')}</div></td></tr>`).join('')}</table></div></div>${skripLepasTautan()}`;
   return adminHalaman('Pengguna', u, 'pengguna', isi);
 }
 
@@ -3252,7 +3293,7 @@ app.get('/admin/tautan-sso', async ({ user, query }) => {
     'SELECT id, username, nama, peran FROM users WHERE aktif = 1 AND gezylogin_sub IS NULL ORDER BY peran, nama',
   );
   const tertaut = await q<Row>(
-    'SELECT username, nama, peran FROM users WHERE gezylogin_sub IS NOT NULL ORDER BY peran, nama',
+    'SELECT id, username, nama, peran, gezylogin_sub FROM users WHERE gezylogin_sub IS NOT NULL ORDER BY peran, nama',
   );
   const pesan = String((query as any).pesan || '');
   const galat = String((query as any).galat || '');
@@ -3285,11 +3326,11 @@ app.get('/admin/tautan-sso', async ({ user, query }) => {
   const body = `<h1>Tautan SSO</h1>${adminSubnav('tautan-sso')}
   ${pesan ? `<div class="card"><p style="color:var(--ok)">${esc(pesan)}</p></div>` : ''}
   ${galat ? `<div class="card"><p style="color:var(--bad)">${esc(galat)}</p></div>` : ''}
-  <p class="muted">Login GezyLogin yang username-nya sama persis dan perannya cocok tertaut otomatis. Yang masuk antrean ini adalah yang belum dikenal — tautkan manual ke pengguna GezyPiket yang sudah ada. Sesudah ditautkan, login SSO berikutnya langsung masuk.</p>
+  <p class="muted">Login GezyLogin yang username-nya sama persis dan perannya cocok tertaut otomatis. Yang masuk antrean ini adalah yang belum dikenal — tautkan manual ke pengguna GezyPiket yang sudah ada. Sesudah ditautkan, login SSO berikutnya langsung masuk. Tautan yang salah (Baris Gagal sinkronisasi &quot;sudah tertaut ke akun GezyLogin lain&quot;) dilepas dengan tombol <b>Lepas tautan</b> pada daftar Sudah tertaut di bawah — sesi pengguna itu dicabut, lalu sinkronkan lagi supaya tertaut ke akun pusat yang benar.</p>
   ${kartuPending || '<div class="card"><p class="muted">Tidak ada antrean tautan SSO.</p></div>'}
   ${ditolak.length ? `<div class="card"><h2>Ditolak</h2><table><tr><th>Akun GezyLogin</th><th>Terakhir terlihat</th><th>Aksi</th></tr>${barisDitolak}</table></div>` : ''}
   <div class="card"><h2>Sudah tertaut (${tertaut.length})</h2>
-  ${tertaut.length ? `<table>${tertaut.map((x: any) => `<tr><td>${esc(x.nama)}<br><span class="muted">${esc(x.username)} · ${esc(x.peran)}</span></td></tr>`).join('')}</table>` : '<p class="muted">Belum ada pengguna yang tertaut ke GezyLogin.</p>'}</div>`;
+  ${tertaut.length ? `<div class="tabel-gulir"><table><tr><th>Pengguna GezyPiket</th><th>Aksi</th></tr>${tertaut.map((x: any) => `<tr><td>${esc(x.nama)} <span class="pill">Tertaut pusat</span><br><span class="muted">${esc(x.username)} · ${esc(x.peran)} · akun pusat #${esc(x.gezylogin_sub)}</span></td><td>${formLepasTautan(x, 'tautan-sso')}</td></tr>`).join('')}</table></div>` : '<p class="muted">Belum ada pengguna yang tertaut ke GezyLogin.</p>'}</div>${skripLepasTautan()}`;
   return new Response(layout('Tautan SSO', u, body), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
 });
 
@@ -3312,11 +3353,11 @@ app.post('/admin/tautan-sso/tautkan', async ({ user, body, set }) => {
   const target = await q1<User>('SELECT * FROM users WHERE id = ?', [userId]);
   if (!target || !target.aktif) return kembaliTautanSso(set, 'galat', 'Pengguna GezyPiket tidak ditemukan atau nonaktif.');
   if (target.gezylogin_sub) {
-    return kembaliTautanSso(set, 'galat', `${target.nama} (${target.username}) sudah tertaut ke akun GezyLogin lain.`);
+    return kembaliTautanSso(set, 'galat', `${target.nama} (${target.username}) sudah tertaut ke akun GezyLogin lain (akun pusat #${target.gezylogin_sub}). Lepas dulu tautannya dengan tombol Lepas tautan pada daftar Sudah tertaut di bawah, lalu tautkan lagi.`);
   }
   const sudah = await q1<Row>('SELECT id, nama, username FROM users WHERE gezylogin_sub = ?', [pending.gezylogin_sub]);
   if (sudah) {
-    return kembaliTautanSso(set, 'galat', `Akun GezyLogin ${pending.username} sudah tertaut ke ${sudah.nama} (${sudah.username}).`);
+    return kembaliTautanSso(set, 'galat', `Akun GezyLogin ${pending.username} sudah tertaut ke ${sudah.nama} (${sudah.username}). Bila tautan itu yang salah, lepas dengan tombol Lepas tautan pada baris ${sudah.username} di daftar Sudah tertaut di bawah, lalu tautkan lagi.`);
   }
   if (!peranCocok(target.peran, rolesPending(pending))) {
     return kembaliTautanSso(set, 'galat', `Peran tidak cocok: GezyLogin ${rolesPending(pending).join(', ') || '—'} vs GezyPiket ${target.peran}.`);
@@ -3466,7 +3507,7 @@ app.get('/admin/pengguna/:id/ubah', async ({ user, params, query }) => {
   const isi = `${kartuPesan(String((query as any).pesan || ''), String((query as any).galat || ''))}
   ${bannerBacaSajaMaster()}
   <p><a href="/admin/pengguna">← Kembali ke daftar pengguna</a></p>
-  ${target.gezylogin_sub ? `<div class="card"><p class="muted">Pengguna ini <b>tertaut pusat</b> (GezyLogin). Ubahan lokal di bawah akan <b>ditimpa sinkronisasi berikutnya</b> dari pusat; betulkan data resminya di Panel Admin GezyLogin.</p></div>` : ''}
+  ${target.gezylogin_sub ? `<div class="card"><h2>Tautan SSO</h2><p class="muted">Pengguna ini <b>tertaut pusat</b> (GezyLogin, akun pusat #${esc(target.gezylogin_sub)}). Ubahan lokal di bawah akan <b>ditimpa sinkronisasi berikutnya</b> dari pusat; betulkan data resminya di Panel Admin GezyLogin. Bila tautannya salah (Baris Gagal sinkronisasi &quot;sudah tertaut ke akun GezyLogin lain&quot;), lepas tautannya di sini — sesi pengguna ini dicabut, lalu sinkronkan lagi supaya tertaut ke akun pusat yang benar. Tetap boleh saat baca-saja sebagai tuas darurat.</p>${formLepasTautan(target, 'pengguna')}</div>${skripLepasTautan()}` : ''}
   ${kelolaAktif ? `<div class="card"><h2>Ubah pengguna</h2>
   <form method="post" action="/admin/pengguna/${id}/ubah"><div class="row">
   <input name="username" value="${esc(target.username)}" placeholder="Username" required>
@@ -3572,7 +3613,8 @@ app.post('/admin/pengguna/:id/hapus', async ({ user, params, set }) => {
   return kembaliDaftar(set, 'pengguna', 'pesan', `Pengguna ${target.nama} (${target.username}) dihapus.`);
 });
 
-// Tuas darurat: reset sandi + aktif/nonaktif TIDAK dikunci saklar.
+// Tuas darurat: reset sandi + aktif/nonaktif + lepas tautan SSO
+// TIDAK dikunci saklar baca-saja.
 app.post('/admin/pengguna/:id/reset-sandi', async ({ user, params, body, set }) => {
   const u = needLogin(user);
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
@@ -3611,6 +3653,40 @@ app.post('/admin/pengguna/:id/aktif', async ({ user, params, body, set }) => {
     { aktif: Number(target.aktif) }, { aktif, username: target.username });
   return kembaliDaftar(set, 'pengguna', 'pesan',
     `Akun ${target.nama} (${target.username}) ${aktif ? 'diaktifkan kembali' : 'dinonaktifkan'}.`);
+});
+
+// Lepas tautan SSO pengguna lokal (1.17.2, khusus admin): membetulkan
+// Baris Gagal sinkronisasi "sudah tertaut ke akun GezyLogin lain" —
+// gezylogin_sub dikosongkan, sesi pengguna itu dicabut, tercatat di
+// log aktivitas; peran lokal tidak diubah. Sesudah dilepas,
+// sinkronisasi berikutnya menautkan baris itu ke akun pusat yang
+// benar (atau login SSO berikutnya menautkan ulang/pending).
+app.post('/admin/pengguna/:id/lepas-tautan', async ({ user, params, body, set }) => {
+  const u = needLogin(user);
+  if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
+  const kembali = String((body as any).kembali || '') === 'tautan-sso'
+    ? (kunci: 'pesan' | 'galat', teks: string) => kembaliTautanSso(set, kunci, teks)
+    : (kunci: 'pesan' | 'galat', teks: string) => kembaliDaftar(set, 'pengguna', kunci, teks);
+  const id = Number(params.id);
+  const target = Number.isInteger(id) ? await q1<Row>('SELECT * FROM users WHERE id = ?', [id]) : null;
+  if (!target) return kembali('galat', 'Pengguna tidak ditemukan.');
+  if (!target.gezylogin_sub) {
+    return kembali('galat', `${target.nama} (${target.username}) tidak tertaut ke GezyLogin, jadi tidak ada tautan yang dilepas.`);
+  }
+  const subLama = String(target.gezylogin_sub);
+  const r: any = await q(
+    'UPDATE users SET gezylogin_sub = NULL WHERE id = ? AND gezylogin_sub = ?',
+    [id, subLama],
+  );
+  if (!r || Number(r.affectedRows) !== 1) {
+    return kembali('galat', `Tautan ${target.nama} (${target.username}) baru saja berubah; muat ulang daftar lalu coba lagi.`);
+  }
+  await q('DELETE FROM sessions WHERE user_id = ?', [id]);
+  await logAktivitas(u.id, 'lepas_tautan_sso', 'users', id,
+    { username: target.username, nama: target.nama, gezylogin_sub: subLama },
+    { gezylogin_sub: null });
+  return kembali('pesan',
+    `Tautan GezyLogin ${target.nama} (${target.username}, akun pusat #${subLama}) dilepas dan sesinya dicabut. Jalankan Sinkronkan Sekarang di Admin > Sinkronisasi untuk menautkannya ke akun pusat yang benar.`);
 });
 
 app.get('/admin/kelas/:id/ubah', async ({ user, params, query }) => {
