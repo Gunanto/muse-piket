@@ -86,6 +86,10 @@ const profiles: Record<string, any> = {
   '301': { sub: '301', name: 'Ibu Satu', username: 'ibu@example.com', roles: ['ortu'], status: 'aktif', phone: '081200030301', identities: [], parents: [] },
 };
 let schoolGagal = false;
+let guruTambahan: any[] = [];
+let enrollmentsTambahan: any[] = [];
+let siswa11Tambahan: any[] = [];
+let siswa12Tambahan: any[] = [];
 let footerSekolah = '© 2026 Footer Pusat Uji';
 const mockFetch = async (url: string, init?: any): Promise<Response> => {
   const u = new URL(url);
@@ -114,7 +118,7 @@ const mockFetch = async (url: string, init?: any): Promise<Response> => {
     ] });
   }
   if (u.pathname === '/api/directory/teachers') {
-    return json({ teachers: [{ sub: '101', name: 'Guru Satu', username: '19850101', nip: '19850101', phone: '081200010101', subject: { id: 1, code: 'MTK', name: 'Matematika' }, class: { id: 11, code: '7.1' } }] });
+    return json({ teachers: [...guruTambahan, { sub: '101', name: 'Guru Satu', username: '19850101', nip: '19850101', phone: '081200010101', subject: { id: 1, code: 'MTK', name: 'Matematika' }, class: { id: 11, code: '7.1' } }] });
   }
   if (u.pathname === '/api/directory/mentor-assignments') return json({ mentors: [] });
   if (u.pathname === '/api/directory/student-enrollments') {
@@ -122,13 +126,14 @@ const mockFetch = async (url: string, init?: any): Promise<Response> => {
       { id: 1, period_id: 1, student_user_id: 201, class_id: 11, class_code: '7.1', student_nama: 'Murid Satu', left_at: null },
       { id: 2, period_id: 1, student_user_id: 202, class_id: 12, class_code: '7.2', student_nama: 'Murid Dua', left_at: null },
       { id: 3, period_id: 1, student_user_id: 999, class_id: 11, class_code: '7.1', student_nama: 'Murid Hilang', left_at: '2027-02-01' },
+      ...enrollmentsTambahan,
     ] });
   }
   if (u.pathname === '/api/directory/classes/11/students') {
-    return json({ students: [{ sub: '201', name: 'Murid Satu', username: '0137920731', nis: '0137920731', phone: '081200020201' }] });
+    return json({ students: [{ sub: '201', name: 'Murid Satu', username: '0137920731', nis: '0137920731', phone: '081200020201' }, ...siswa11Tambahan] });
   }
   if (u.pathname === '/api/directory/classes/12/students') {
-    return json({ students: [{ sub: '202', name: 'Murid Dua', username: '2026002', nis: '2026002', phone: null }] });
+    return json({ students: [{ sub: '202', name: 'Murid Dua', username: '2026002', nis: '2026002', phone: null }, ...siswa12Tambahan] });
   }
   const m = u.pathname.match(/^\/api\/directory\/users\/(\d+)$/);
   if (m && profiles[m[1]]) return json({ user: profiles[m[1]] });
@@ -278,6 +283,73 @@ check('footer_text kosong: sync selesai, cache footer terakhir tidak ditimpa',
   !footerKosongSync.catatan.some((c) => c.includes('Teks footer pusat:')) &&
   JSON.parse((await satu("SELECT nilai FROM pengaturan WHERE kunci = 'nama_sekolah_pusat'")).nilai).footer_text === '© 2026 Footer Pusat Uji');
 
+// ---------- 4e) Orang pusat nonaktif belum ada lokal (1.17.3) ----------
+// Murid/guru/ortu nonaktif baru dilewati + dicatat satu-satu, ortu
+// murid yang dilewati tidak yatim; murid lama yang kini nonaktif
+// ditandai + sesi dicabut; baris murid lama tanpa akun ditandai
+// tanpa dibuatkan akun login.
+await conn.query(
+  "INSERT INTO murid (nis, nama, kelas_id, aktif, user_id, central_id) VALUES ('2026009', 'Murid Tanpa Akun Keluar', ?, 1, NULL, 204)",
+  [kelasId],
+);
+await buatSesi(murid2.user_id, 'token-murid2-uji');
+profiles['102'] = { sub: '102', name: 'Guru Keluar', username: '19750101', roles: ['guru'], status: 'nonaktif', identities: [{ type: 'NIP', value: '19750101' }], parents: [] };
+guruTambahan = [{ sub: '102', name: 'Guru Keluar', username: '19750101', nip: '19750101', subject: { id: 1, code: 'MTK', name: 'Matematika' }, class: { id: 11, code: '7.1' } }];
+profiles['202'].status = 'nonaktif';
+profiles['203'] = {
+  sub: '203', name: 'Murid Keluar', username: '2026003', roles: ['murid'], status: 'nonaktif',
+  identities: [{ type: 'NIS', value: '2026003' }],
+  parents: [{ sub: '302', name: 'Ibu Murid Keluar', username: 'ibu-keluar@example.com', relation: 'Ibu' }],
+};
+profiles['204'] = {
+  sub: '204', name: 'Murid Tanpa Akun Keluar', username: '2026009', roles: ['murid'], status: 'nonaktif',
+  identities: [{ type: 'NIS', value: '2026009' }], parents: [],
+};
+profiles['302'] = { sub: '302', name: 'Ibu Murid Keluar', username: 'ibu-keluar@example.com', roles: ['ortu'], status: 'aktif', identities: [], parents: [] };
+profiles['201'].parents = [
+  ...profiles['201'].parents,
+  { sub: '303', name: 'Ayah Nonaktif', username: 'ayah-nonaktif@example.com', relation: 'Ayah' },
+];
+profiles['303'] = { sub: '303', name: 'Ayah Nonaktif', username: 'ayah-nonaktif@example.com', roles: ['ortu'], status: 'nonaktif', identities: [], parents: [] };
+enrollmentsTambahan = [
+  { id: 4, period_id: 1, student_user_id: 203, class_id: 11, class_code: '7.1', student_nama: 'Murid Keluar', left_at: null },
+  { id: 5, period_id: 1, student_user_id: 204, class_id: 12, class_code: '7.2', student_nama: 'Murid Tanpa Akun Keluar', left_at: null },
+];
+siswa11Tambahan = [{ sub: '203', name: 'Murid Keluar', username: '2026003', nis: '2026003' }];
+siswa12Tambahan = [{ sub: '204', name: 'Murid Tanpa Akun Keluar', username: '2026009', nis: '2026009' }];
+const simNonaktif = await runSync({ mode: 'simulasi', triggeredBy, fetchFn: mockFetch as any });
+const catatanSimNonaktif = simNonaktif.catatan.join('\n');
+check('nonaktif baru: Simulasi tanpa Baris Gagal + tidak ada yang dibuat',
+  simNonaktif.status === 'selesai' && simNonaktif.errors.length === 0 &&
+  simNonaktif.counts.murid.dibuat === 0 && simNonaktif.counts.guru.dibuat === 0 &&
+  simNonaktif.counts.ortu.dibuat === 0,
+  JSON.stringify({ counts: simNonaktif.counts, errors: simNonaktif.errors }));
+check('nonaktif baru: catatan Simulasi menyebut yang dilewati satu-satu',
+  catatanSimNonaktif.includes('Murid pusat Murid Keluar (2026003) berstatus nonaktif') &&
+  catatanSimNonaktif.includes('Guru pusat Guru Keluar (19750101) berstatus nonaktif') &&
+  catatanSimNonaktif.includes('Orang tua pusat Ayah Nonaktif (ayah-nonaktif@example.com) berstatus nonaktif') &&
+  catatanSimNonaktif.includes('Ibu Murid Keluar (ibu-keluar@example.com) tidak ditambah') &&
+  catatanSimNonaktif.includes('tidak dibuat yatim'),
+  catatanSimNonaktif);
+check('nonaktif baru: Simulasi tidak menulis',
+  !(await satu("SELECT id FROM murid WHERE nis = '2026003'")) &&
+  (await satu('SELECT aktif FROM murid WHERE central_id = 202')).aktif === 1);
+const terNonaktif = await runSync({ mode: 'terapkan', triggeredBy, fetchFn: mockFetch as any });
+check('nonaktif baru: Terapkan tanpa Baris Gagal, murid/guru/ortu + ortu yatim tidak ditambah',
+  terNonaktif.status === 'selesai' && terNonaktif.errors.length === 0 &&
+  !(await satu("SELECT id FROM murid WHERE nis = '2026003'")) &&
+  (await hitung("SELECT COUNT(*) n FROM users WHERE username IN ('2026003', '19750101', 'ibu-keluar@example.com', 'ayah-nonaktif@example.com')")) === 0,
+  JSON.stringify(terNonaktif.errors));
+const murid2Sesudah = await satu('SELECT * FROM murid WHERE central_id = 202');
+check('nonaktif lama: murid + akun ditandai nonaktif, sesi dicabut',
+  murid2Sesudah.aktif === 0 &&
+  (await satu('SELECT aktif FROM users WHERE id = ?', [murid2.user_id])).aktif === 0 &&
+  (await hitung('SELECT COUNT(*) n FROM sessions WHERE user_id = ' + murid2.user_id)) === 0);
+const tanpaAkun = await satu('SELECT * FROM murid WHERE central_id = 204');
+check('nonaktif lama tanpa akun: baris ditandai, akun login tidak dibuatkan',
+  tanpaAkun.aktif === 0 && tanpaAkun.user_id === null &&
+  !(await satu("SELECT id FROM users WHERE username = '2026009'")));
+
 // ---------- 5) Halaman + riwayat ----------
 const page = await app.handle(new Request('http://localhost/admin/sinkronisasi', {
   headers: { Cookie: 'sesi=token-admin-uji' },
@@ -290,9 +362,9 @@ check('nama sekolah pusat tampil di sidebar + halaman Sinkronisasi, kop lokal di
   pageText.includes('class="side-sekolah">SMP Pusat Uji</div>') &&
   pageText.includes('Nama sekolah tampil saat ini: <b>SMP Pusat Uji</b>') &&
   pageText.includes('Kop cetak resmi'));
-check('teks footer pusat tampil baris pertama footer + halaman Sinkronisasi, Versi tetap 1.11.1',
+check('teks footer pusat tampil baris pertama footer + halaman Sinkronisasi, Versi tetap 1.17.3',
   pageText.includes('Teks footer tampil saat ini: <b>© 2026 Footer Pusat Uji</b>') &&
-  pageText.includes('<footer class="footer"><div>© 2026 Footer Pusat Uji</div><div>Versi 1.11.1</div></footer>'));
+  pageText.includes('<footer class="footer"><div>© 2026 Footer Pusat Uji</div><div>Versi 1.17.3</div></footer>'));
 
 // ---------- 6) Callback SSO mengirim secret hanya bila env terisi ----------
 async function ujiCallbackSecret(adaSecret: boolean): Promise<string> {

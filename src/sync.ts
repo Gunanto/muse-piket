@@ -23,6 +23,12 @@
 // milik sync sendiri), kata sandi lokal pengguna lama. Murid yang hilang dari pusat dinonaktifkan,
 // TIDAK dihapus — riwayat kehadiran + kartu QR tetap utuh. Admin
 // lokal murni (tidak ada di pusat) tidak dinonaktifkan/dihapus.
+// Orang pusat berstatus nonaktif yang BELUM ada lokal dilewati +
+// dicatat satu-satu (1.17.3, pola GezyRaport 1.1.3): murid/guru
+// yang sudah keluar tidak lahir sebagai baris/akun baru, ortu murid
+// yang dilewati tidak dibuat yatim, akun login murid nonaktif yang
+// barisnya sudah ada lokal tidak dibuatkan. Yang sudah ada lokal
+// tetap ditandai nonaktif + sesi dicabut.
 //
 // Simulasi (dry-run) memakai jalur keputusan yang sama persis dengan
 // terapkan, hanya tanpa menulis data master (baris riwayat sync_runs
@@ -474,6 +480,27 @@ export function pesanBentrokTautanPengguna(
 }
 
 /**
+ * Catatan satu-satu orang pusat nonaktif yang belum ada lokal
+ * (1.17.3, pola GezyRaport 1.1.3): dilewati, tidak ditambah —
+ * Simulasi menyebutkannya supaya admin tidak mengira murid/guru
+ * yang sudah keluar itu murid/guru baru.
+ */
+export function catatanNonaktifBaru(
+  sebutan: string,
+  nama: string,
+  username: string,
+  aplikasi = 'GezyPiket',
+): string {
+  return `${sebutan} pusat ${nama} (${username}) berstatus nonaktif di GezyLogin dan belum ada di ${aplikasi}; dilewati, tidak ditambah.`;
+}
+
+export function sebutanGrupSync(grup: string): string {
+  return grup === 'guru' ? 'Guru'
+    : grup === 'ortu' ? 'Orang tua'
+    : grup === 'murid' ? 'Murid' : 'Pengguna';
+}
+
+/**
  * Upsert satu pengguna lokal dari profil pusat. Mengembalikan baris
  * lokal (snapshot) atau null bila dilewati/gagal (sudah dicatat).
  * peranTarget menentukan peran lokal yang wajib; baris lokal ber-peran
@@ -515,8 +542,10 @@ async function upsertUser(
 
   if (!row) {
     if (!aktifPusat) {
-      // Akun nonaktif di pusat yang belum ada lokal: jangan dibuat.
+      // Akun nonaktif di pusat yang belum ada lokal: jangan
+      // dibuat (1.17.3); catat satu-satu, bukan senyap.
       bump(ctx.counts, grup, 'dilewati');
+      ctx.catatan.push(catatanNonaktifBaru(sebutanGrupSync(grup), profile.name, profile.username));
       return null;
     }
     const id = await insertRow(
@@ -1092,7 +1121,7 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
         if (!muridRow) {
           if (!aktifPusat) {
             bump(counts, 'murid', 'dilewati');
-            catatan.push(`Murid pusat ${profile.name} (${nis}) nonaktif dan belum ada lokal; tidak dibuat.`);
+            catatan.push(catatanNonaktifBaru('Murid', profile.name, nis));
             continue;
           }
           const id = await insertRow(
@@ -1158,7 +1187,12 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
           bump(counts, 'murid', 'gagal');
           continue;
         }
-        if (!userRow) {
+        if (!userRow && !aktifPusat) {
+          // Baris murid sudah ada lokal + ditandai nonaktif di
+          // atas, tetapi akun login baru tidak dibuatkan untuk
+          // murid nonaktif (1.17.3, pola GezyRaport 1.1.3).
+          catatan.push(`Akun login murid ${profile.name} (${profile.username}) tidak dibuat: muridnya berstatus nonaktif di GezyLogin (baris murid lokalnya ditandai nonaktif).`);
+        } else if (!userRow) {
           const id = await insertRow(
             ctx,
             'INSERT INTO users (username, password_hash, nama, peran, aktif, harus_ganti_sandi, gezylogin_sub, phone, jenis_kelamin) VALUES (?, ?, ?, \'MURID\', ?, 0, ?, ?, ?)',
@@ -1206,11 +1240,13 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
             if (wasAktif && !aktifPusat) await revokeSessions(ctx, userRow.id);
           }
         }
-        ctx.matchedUserIds.add(userRow.id);
-        if (muridRow.user_id !== userRow.id) {
-          await updateRow(ctx, 'UPDATE murid SET user_id = ? WHERE id = ?', [userRow.id, muridRow.id]);
-          muridRow.user_id = userRow.id;
-          userBerubah = true;
+        if (userRow) {
+          ctx.matchedUserIds.add(userRow.id);
+          if (muridRow.user_id !== userRow.id) {
+            await updateRow(ctx, 'UPDATE murid SET user_id = ? WHERE id = ?', [userRow.id, muridRow.id]);
+            muridRow.user_id = userRow.id;
+            userBerubah = true;
+          }
         }
         if (muridDibuat) bump(counts, 'murid', 'dibuat');
         else if (muridBerubah || userBerubah) bump(counts, 'murid', 'diperbarui');
@@ -1230,9 +1266,30 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
       }
     }
 
-    // 5) Ortu.
+    // 5) Ortu. Ortu hanya diproses bila anaknya benar-benar ada
+    // lokal sesudah langkah murid, atau akun ortunya sendiri sudah
+    // ada lokal (ditandai mengikuti status pusat): ortu murid
+    // nonaktif baru yang dilewati tidak boleh lahir sebagai akun
+    // yatim (1.17.3, pola GezyRaport 1.1.3).
     const ortuLocalBySub = new Map<string, Row>();
     for (const [sub, profile] of ortuProfiles) {
+      const anakLokal = relasiPusat.some(
+        (r) => r.ortuSub === sub && muridLocalBySub.has(r.muridSub),
+      );
+      const akunAda = ctx.users.some(
+        (u) => u.gezylogin_sub === sub || u.username === profile.username,
+      );
+      if (!anakLokal && !akunAda) {
+        bump(counts, 'ortu', 'dilewati');
+        const anakNama = relasiPusat
+          .filter((r) => r.ortuSub === sub)
+          .map((r) => studentProfiles.get(r.muridSub)?.name ?? r.muridSub)
+          .join(', ');
+        catatan.push(
+          `Orang tua pusat ${profile.name} (${profile.username}) tidak ditambah: anaknya (${anakNama}) belum ada/tidak tersinkron di GezyPiket (mis. murid nonaktif yang dilewati), jadi akun ortu tidak dibuat yatim.`,
+        );
+        continue;
+      }
       if (!(profile.roles ?? []).includes('ortu')) {
         bump(counts, 'ortu', 'dilewati');
         catatan.push(`Orang tua pusat ${profile.name} (${profile.username}) tidak berperan ortu, dilewati.`);
