@@ -6,7 +6,7 @@ import { namaSekolahTampil, teksFooterTampil } from './sekolah';
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.17.0';
+export const APP_VERSION = '1.17.1';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -267,7 +267,7 @@ export function layout(title: string, user: Row | null, body: string, extra = ''
     <div class="notif-panel" id="notifPanel" hidden><p class="muted">Belum ada notifikasi</p></div></div></header>`
     : '';
   return `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} — GezyPiket</title><link rel="manifest" href="/public/manifest.json"><style>${CSS}</style></head>
+<title>${esc(title)} — GezyPiket</title><link rel="icon" type="image/svg+xml" href="/public/favicon.svg"><link rel="manifest" href="/public/manifest.json"><style>${CSS}</style></head>
 <body>${sidebar}${bottombar}
 <div class="main">${topbar}<div class="wrap">${body}</div>
 <footer class="footer"><div>${esc(teksFooterTampil())}</div><div>Versi ${APP_VERSION}</div></footer></div>

@@ -570,7 +570,16 @@ const app = new Elysia()
 app.get('/public/manifest.json', () => ({
   name: 'GezyPiket', short_name: 'GezyPiket', display: 'standalone',
   start_url: '/', background_color: '#0b0f1a', theme_color: '#7c5cff',
+  icons: [{ src: '/public/favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
 }));
+// Favicon keluarga GezyTech (1.17.1): kotak hijau centang dalam
+// lingkaran jam absensi, pola GezyCBT; berkas public/favicon.svg.
+app.get('/public/favicon.svg', async () => {
+  const fs = await import('node:fs');
+  return new Response(fs.readFileSync(new URL('../public/favicon.svg', import.meta.url), 'utf8'), {
+    headers: { 'Content-Type': 'image/svg+xml' },
+  });
+});
 app.get('/public/app.js', async () => {
   const fs = await import('node:fs');
   return new Response(fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8'), {
