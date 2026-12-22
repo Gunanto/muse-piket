@@ -6,7 +6,7 @@ import { namaSekolahTampil, teksFooterTampil } from './sekolah';
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.17.3';
+export const APP_VERSION = '1.17.4';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -105,6 +105,15 @@ th{color:var(--muted);font-size:13px}
 .check{display:flex;gap:10px;align-items:flex-start;margin:12px 0;font-size:15px;color:var(--text)}
 .check input{width:auto;margin-top:3px;flex:none}
 .big{font-size:44px;font-weight:800;text-align:center;margin:8px 0}
+/* Kartu ringkasan dasbor warna-warni teks di tengah (1.17.4, pola
+   GezyAsko 0.2.1): gradasi tetap terbaca di tema gelap maupun
+   terang karena teksnya putih di atas warna; kisi auto-fit
+   menyusut rapi di HP. */
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin:12px 0}
+.stat{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;border-radius:14px;padding:18px 12px;text-align:center;color:#fff;box-shadow:0 4px 14px rgba(15,23,42,.18)}
+.stat:nth-child(6n+1){background:linear-gradient(135deg,#2563eb,#1d4ed8)}.stat:nth-child(6n+2){background:linear-gradient(135deg,#059669,#047857)}.stat:nth-child(6n+3){background:linear-gradient(135deg,#d97706,#b45309)}.stat:nth-child(6n+4){background:linear-gradient(135deg,#7c3aed,#6d28d9)}.stat:nth-child(6n+5){background:linear-gradient(135deg,#db2777,#be185d)}.stat:nth-child(6n+6){background:linear-gradient(135deg,#0891b2,#0e7490)}
+.stat-icon{font-size:26px;background:rgba(255,255,255,.22);border-radius:999px;width:52px;height:52px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.stat b{display:block;font-size:30px;line-height:1.1}.stat span{color:rgba(255,255,255,.92);font-weight:600}
 .scanbox{border:3px solid var(--accent);border-radius:16px;overflow:hidden;background:#000;min-height:280px}
 .scanbox video{width:100%;display:block}
 .flash-ok{background:var(--ok)!important}.flash-warn{background:var(--warn)!important}.flash-bad{background:var(--bad)!important}
@@ -363,13 +372,27 @@ export function dashboardPage(user: Row, data: any): string {
     ORTU: 'Anda hanya melihat kehadiran harian anak yang terhubung dengan akun Anda.',
   };
   const r = data.ringkasan;
+  // Kartu warna-warni teks di tengah (1.17.4, pola GezyAsko 0.2.1):
+  // enam status kehadiran hari ini, hitungan hanya murid aktif pada
+  // kelas periode berjalan (ringkasanHarian menyaring kelas periode
+  // lama/mendatang); label periode ditampilkan bila diketahui.
+  const kartuStat = (ikon: string, angka: number, label: string) =>
+    `<div class="stat"><span class="stat-icon">${ikon}</span><div><b>${angka}</b><span>${label}</span></div></div>`;
   const ringkasan = r
     ? `<div class="card"><h2>Kehadiran hari ini — semua kelas</h2>
-  <p><span class="pill ok">${r.hadir + r.terlambat} hadir</span>
-  <span class="pill ${r.terlambat ? 'warn' : ''}">${r.terlambat} terlambat</span>
-  <span class="pill">${r.sakit} sakit</span> <span class="pill">${r.izin} izin</span>
-  <span class="pill ${r.alpa ? 'bad' : ''}">${r.alpa} alpa</span>
-  <span class="muted">dari ${r.total} murid aktif</span></p></div>`
+  <p class="muted">${data.periodeAktif
+    ? `Periode aktif: <b>${esc(data.periodeAktif)}</b> · hitungan hanya murid aktif pada periode ini, dari ${r.total} murid aktif.`
+    : `Hitungan murid aktif hari ini, dari ${r.total} murid aktif.`}</p>
+  <div class="cards">
+  ${kartuStat('✅', r.hadir, 'Hadir')}
+  ${kartuStat('⏰', r.terlambat, 'Terlambat')}
+  ${kartuStat('🤒', r.sakit, 'Sakit')}
+  ${kartuStat('📝', r.izin, 'Izin')}
+  ${kartuStat('❌', r.alpa, 'Alpa')}
+  ${kartuStat('❓', r.belum, 'Belum absen')}
+  </div>
+  <p class="muted">Belum absen = murid aktif belum berstatus akhir hari ini (bukan Alpa). Status akhir diputuskan guru piket bertugas.</p>
+  <a class="btn" href="/absensi?filter=belum">Buka Absensi Siswa</a></div>`
     : '';
   const kelasWali = Array.isArray(data.kelasWali) && data.kelasWali.length
     ? `<div class="card"><h2>Kelas yang Anda walikan</h2>
@@ -421,7 +444,6 @@ export function dashboardPage(user: Row, data: any): string {
   return `${kartuSapaan}
   ${data.piketHariIni ? `<div class="card"><h2>${data.piketCadangan ? 'Anda piket cadangan hari ini (admin)' : 'Anda piket hari ini'}</h2><p>Buka <a href="/absensi">Absensi Siswa</a> untuk absensi manual halaman kelas (tandai H/S/I/A, bawaan H) dan daftar Belum Absen.</p></div>` : ''}
   ${perluDihubungi}
-  ${data.belumAbsen !== undefined ? `<div class="card"><h2>Belum absen hari ini</h2><p class="big">${data.belumAbsen}</p><p class="muted">murid aktif belum berstatus akhir hari ini (bukan Alpa). Status akhir diputuskan guru piket bertugas.</p><a class="btn" href="/absensi?filter=belum">Buka Absensi Siswa</a></div>` : ''}
   ${ringkasan}
   ${izinWali}
   ${izinHariIni}

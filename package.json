@@ -30,5 +30,5 @@
     "verify:genap": "DB_NAME=muse_piket_genap_test bun run scripts/verify-genap.ts"
   },
   "type": "module",
-  "version": "1.17.3"
+  "version": "1.17.4"
 }

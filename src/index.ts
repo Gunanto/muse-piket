@@ -431,9 +431,29 @@ async function ringkasanHarian(tanggal: string): Promise<{
        LEFT JOIN murid m ON m.kelas_id = k.id AND m.aktif = 1
        LEFT JOIN sesi_absensi s ON s.kelas_harian_id = k.id AND s.tanggal = ?
        LEFT JOIN kehadiran kh ON kh.sesi_id = s.id AND kh.murid_id = m.id
+       WHERE (
+         -- Hanya kelas periode berjalan (1.17.4, pola GezyAsko
+         -- 0.2.1): kelas ber-rentang periode yang tidak mencakup
+         -- tanggal ini (periode lama/mendatang) tidak ikut hitungan
+         -- hari ini, walau masih ada murid aktif tertinggal di
+         -- dalamnya. Kelas manual tanpa rentang periode (sekolah
+         -- mandiri) tetap dihitung. Bila tidak ada satu pun kelas
+         -- ber-rentang yang mencakup tanggal ini (mis. awal
+         -- semester sebelum sinkronisasi periode baru), semua kelas
+         -- dihitung seperti semula supaya angka tidak mendadak nol.
+         (k.periode_mulai IS NULL AND k.periode_selesai IS NULL)
+         OR (COALESCE(k.periode_mulai, '1000-01-01') <= ?
+             AND COALESCE(k.periode_selesai, '9999-12-31') >= ?)
+         OR NOT EXISTS (
+           SELECT 1 FROM kelas k2
+           WHERE (k2.periode_mulai IS NOT NULL OR k2.periode_selesai IS NOT NULL)
+             AND COALESCE(k2.periode_mulai, '1000-01-01') <= ?
+             AND COALESCE(k2.periode_selesai, '9999-12-31') >= ?
+         )
+       )
        GROUP BY k.id, k.nama, k.tahun_ajaran, k.semester
        ORDER BY k.nama, k.tahun_ajaran, k.semester`,
-      [tanggal],
+      [tanggal, tanggal, tanggal, tanggal, tanggal],
     );
   const perKelas: RingkasanKelas[] = rows.map((r: any) => ({
     kelas_id: Number(r.kelas_id),
@@ -1328,7 +1348,25 @@ app.get('/', async ({ user, set }) => {
     data.piketCadangan = u.peran === 'ADMIN';
     const { perKelas, total } = await ringkasanHarian(tanggal);
     data.ringkasan = total;
-    data.belumAbsen = total.belum;
+    // Label periode aktif untuk kartu dasbor (1.17.4): semester/
+    // tahun ajaran kelas ber-rentang periode yang mencakup hari
+    // ini; kosong (sekolah mandiri / sebelum sinkronisasi) berarti
+    // label tidak ditampilkan, bukan dikarang.
+    const periodeRow = await q1<Row>(
+      `SELECT semester, tahun_ajaran FROM kelas
+       WHERE (periode_mulai IS NOT NULL OR periode_selesai IS NOT NULL)
+         AND COALESCE(periode_mulai, '1000-01-01') <= ?
+         AND COALESCE(periode_selesai, '9999-12-31') >= ?
+       ORDER BY id DESC LIMIT 1`,
+      [tanggal, tanggal],
+    );
+    if (periodeRow) {
+      const semester = String(periodeRow.semester ?? '').trim();
+      const tahun = String(periodeRow.tahun_ajaran ?? '').trim();
+      data.periodeAktif = semester && tahun && !semester.includes(tahun)
+        ? `${semester} ${tahun}`
+        : semester || tahun || null;
+    }
     if (u.peran === 'GURU') {
       const kelasWali = await q<Row>(
         'SELECT id FROM kelas WHERE wali_kelas_id = ?',
