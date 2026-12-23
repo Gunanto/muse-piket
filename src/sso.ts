@@ -11,6 +11,7 @@
 // otomatis dari login SSO. Lihat decideSsoLink().
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { penandaFotoDariBaris, type PenandaFoto } from './foto';
 
 export type PeranLokal = 'ADMIN' | 'GURU' | 'MURID' | 'ORTU';
 
@@ -34,6 +35,13 @@ export interface GezyLoginUser {
   username: string;
   name: string;
   roles: string[];
+  /**
+   * Penanda foto profil pusat (1.19.0) dari klaim userinfo:
+   * 'picture' standar OIDC dan/atau has_photo + photo_updated_at.
+   * null = pusat belum mengirim klaim foto; salinan lokal tidak
+   * disentuh login ini (sinkronisasi Directory yang menyegarkan).
+   */
+  foto: PenandaFoto | null;
 }
 
 /** Peran lokal yang setara dengan peran-peran GezyLogin seseorang. */
@@ -208,5 +216,6 @@ export function parseUserinfo(data: unknown): GezyLoginUser | null {
     username,
     name: typeof d.name === 'string' ? d.name : username,
     roles: Array.isArray(d.roles) ? d.roles.map(String) : [],
+    foto: penandaFotoDariBaris(d),
   };
 }

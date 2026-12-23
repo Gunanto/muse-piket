@@ -120,8 +120,8 @@ afterAll(async () => {
 });
 
 describe('notifikasi lonceng (1.18.0)', () => {
-  test('versi 1.18.1', () => {
-    expect(APP_VERSION).toBe('1.18.1');
+  test('versi 1.19.0', () => {
+    expect(APP_VERSION).toBe('1.19.0');
   });
 
   test('header punya lonceng berangka + panel daftar', () => {
@@ -260,7 +260,7 @@ describe('notifikasi lonceng (1.18.0)', () => {
     expect(mutasiDitolakHanyaLihat('POST', '/api/scan')).toBe(true);
   });
 
-  // Penjaga hari libur (1.18.1): Minggu + tanggal libur admin
+  // Penjaga hari libur (1.19.0): Minggu + tanggal libur admin
   // tidak melahirkan notifikasi Belum Absen. Tanggal-tanggal di
   // bawah masih dalam rentang kelas periode berjalan (s.d.
   // 2026-12-31) dan muridnya Belum Absen, jadi tanpa penjaga
@@ -274,7 +274,7 @@ describe('notifikasi lonceng (1.18.0)', () => {
     );
   }
 
-  test('hari Minggu tidak melahirkan notifikasi (1.18.1)', async () => {
+  test('hari Minggu tidak melahirkan notifikasi (1.19.0)', async () => {
     expect(hariDariTanggal('2026-12-27')).toBe(7); // Minggu
     await aturTanggalLibur('');
     const waliSebelum = await jumlahBelumDibaca(id.wali);
@@ -285,7 +285,7 @@ describe('notifikasi lonceng (1.18.0)', () => {
     expect(await jumlahBelumDibaca(id.wali)).toBe(waliSebelum);
   });
 
-  test('tanggal libur tunggal admin tidak melahirkan notifikasi (1.18.1)', async () => {
+  test('tanggal libur tunggal admin tidak melahirkan notifikasi (1.19.0)', async () => {
     expect(hariDariTanggal('2026-12-22')).toBe(2); // Selasa
     await aturTanggalLibur('2026-12-22');
     const baru = await periksaBelumAbsenLewatBatas({
@@ -294,7 +294,7 @@ describe('notifikasi lonceng (1.18.0)', () => {
     expect(baru).toBe(0);
   });
 
-  test('tanggal di dalam rentang libur tidak melahirkan notifikasi (1.18.1)', async () => {
+  test('tanggal di dalam rentang libur tidak melahirkan notifikasi (1.19.0)', async () => {
     expect(hariDariTanggal('2026-12-28')).toBe(1); // Senin, piket bertugas
     await aturTanggalLibur('2026-12-24 s.d. 2026-12-31');
     const piketSebelum = await jumlahBelumDibaca(id.piket);
@@ -307,7 +307,7 @@ describe('notifikasi lonceng (1.18.0)', () => {
     expect(await jumlahBelumDibaca(id.wali)).toBe(waliSebelum);
   });
 
-  test('hari sekolah biasa tetap melahirkan notifikasi (1.18.1)', async () => {
+  test('hari sekolah biasa tetap melahirkan notifikasi (1.19.0)', async () => {
     // Rentang libur di atas sudah lewat/dikosongkan admin:
     // Senin yang sama kini melahirkan seperti semula.
     await aturTanggalLibur('');
@@ -318,7 +318,7 @@ describe('notifikasi lonceng (1.18.0)', () => {
     expect(baru).toBe(3);
   });
 
-  test('format tanggal libur: uraian + penolakan bahasa manusia (1.18.1)', () => {
+  test('format tanggal libur: uraian + penolakan bahasa manusia (1.19.0)', () => {
     const ok = parseTanggalLibur('2026-12-25\n2026-12-24 s.d. 2027-01-02, 2027-01-16');
     expect(ok.ok).toBe(true);
     if (ok.ok) {
@@ -342,7 +342,7 @@ describe('notifikasi lonceng (1.18.0)', () => {
     if (!terbalik.ok) expect(terbalik.galat).toContain('terbalik');
   });
 
-  test('Admin Pengaturan: format libur salah ditolak, yang benar tersimpan (1.18.1)', async () => {
+  test('Admin Pengaturan: format libur salah ditolak, yang benar tersimpan (1.19.0)', async () => {
     const login = await app.handle(new Request('http://localhost/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

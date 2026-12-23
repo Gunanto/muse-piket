@@ -13,6 +13,12 @@ export interface User extends Row {
   jenis_kelamin?: 'L' | 'P' | null;
   // 1 = guru hanya-lihat (pengawas/kepala sekolah murni, 1.17.5).
   hanya_lihat?: number;
+  // Salinan foto profil pusat (1.19.0, tabel foto_pengguna):
+  // foto_ada = id pengguna bila salinan ada, foto_pusat_pada =
+  // penanda versi pusatnya. Diisi userFromToken; baris users
+  // biasa tidak membawanya (header tampil inisial).
+  foto_ada?: number | null;
+  foto_pusat_pada?: string | null;
 }
 
 /** Guru hanya-lihat: pengawas/kepala sekolah murni (1.17.5). */
@@ -75,7 +81,12 @@ export async function userFromToken(token: string | undefined | null): Promise<U
     [sha256(token)],
   );
   if (!row) return null;
-  const user = await q1<User>('SELECT * FROM users WHERE id = ? AND aktif = 1', [row.user_id]);
+  const user = await q1<User>(
+    `SELECT u.*, f.user_id AS foto_ada, f.pusat_pada AS foto_pusat_pada
+     FROM users u LEFT JOIN foto_pengguna f ON f.user_id = u.id
+     WHERE u.id = ? AND u.aktif = 1`,
+    [row.user_id],
+  );
   return user;
 }
 

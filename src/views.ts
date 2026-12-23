@@ -1,12 +1,13 @@
 import { esc, type Row } from './db';
 import { ssoConfig } from './sso';
 import { namaSekolahTampil, teksFooterTampil } from './sekolah';
+import { urlFotoSaya } from './foto';
 
 // Aturan versioning (semver): patch untuk perbaikan, minor untuk fitur
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.18.1';
+export const APP_VERSION = '1.19.0';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--accent-soft:#241d4d;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -23,7 +24,24 @@ a{color:var(--accent2)}button,input,select,textarea{font:inherit;color:var(--tex
 .side-link.on{background:var(--accent);color:#fff}
 .side-bottom{border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:10px}
 .side-user{display:flex;align-items:center;gap:10px}
-.avatar{width:38px;height:38px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;flex:none}
+.avatar{width:38px;height:38px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;flex:none;overflow:hidden}
+.avatar img{width:100%;height:100%;object-fit:cover;display:block}
+/* Bulatan foto header + menu akun (1.19.0): foto profil pusat
+   GezyLogin (salinan lokal) menggantikan inisial di kanan topbar;
+   klik membuka menu akun (nama, peran, Keluar). Panel menempel
+   tombol paling kanan, pola panel aplikasi/lonceng. */
+.top-akun{position:relative;display:flex}
+.akun-btn{width:44px;height:44px;border:0;background:none;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;flex:none;padding:3px}
+.akun-btn:hover{background:var(--card2)}
+.akun-btn .avatar{width:38px;height:38px}
+.akun-panel{position:absolute;right:0;top:calc(100% + 8px);width:min(260px,calc(100vw - 24px));background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;box-shadow:0 8px 24px rgba(0,0,0,.35);z-index:30;color:var(--text)}
+.akun-panel[hidden]{display:none}
+.akun-kepala{display:flex;align-items:center;gap:10px;padding:2px 4px 10px;border-bottom:1px solid var(--line);margin-bottom:8px}
+.akun-kepala .avatar{width:44px;height:44px}
+.akun-nama{font-weight:800;line-height:1.3;overflow-wrap:anywhere}
+.akun-peran{font-size:.82rem;color:var(--muted)}
+.akun-item{display:block;padding:10px;border-radius:10px;color:var(--text);text-decoration:none;font-weight:600}
+a.akun-item:hover{background:var(--card2)}
 .side-user .nama{font-size:14px;font-weight:700;line-height:1.3}
 .side-user .peran{font-size:12px;color:var(--muted)}
 .side-user .keluar{margin-left:auto;color:var(--muted);text-decoration:none;font-size:13px;flex:none}
@@ -183,7 +201,8 @@ body.absen-terbuka{overflow:hidden}}
    ke tombol akan meluber keluar layar kiri. Panel lonceng (1.18.0)
    mengikuti lembar yang sama supaya konsisten. */
 .aplikasi-panel{position:fixed;left:12px;right:12px;width:auto;top:68px}
-.notif-panel{position:fixed;left:12px;right:12px;width:auto;top:68px}}
+.notif-panel{position:fixed;left:12px;right:12px;width:auto;top:68px}
+.akun-panel{position:fixed;left:12px;right:12px;width:auto;top:68px}}
 @media print{.sidebar,.topbar,.bottombar,.noprint,.footer,.tema-mengambang,.sandi-mata{display:none!important}.main{margin-left:0}body{background:#fff;color:#000}.card{border:1px solid #999;break-inside:avoid}}
 `;
 
@@ -276,6 +295,22 @@ function kunciAktif(title: string): string {
   return '';
 }
 
+/**
+ * Bulatan avatar pengguna (1.19.0): foto profil pusat (salinan
+ * lokal /foto-saya) bila ada, inisial nama bila belum mengatur
+ * foto di GezyLogin. Dipakai sidebar + tombol menu akun header.
+ */
+export function avatarPengguna(user: Row): string {
+  const foto = urlFotoSaya(
+    user.foto_ada !== null && user.foto_ada !== undefined,
+    user.foto_pusat_pada ?? null,
+  );
+  if (foto) {
+    return `<span class="avatar"><img src="${esc(foto)}" alt="Foto ${esc(user.nama)}"></span>`;
+  }
+  return `<span class="avatar" aria-hidden="true">${esc((user.nama || '?').trim().charAt(0).toUpperCase())}</span>`;
+}
+
 export function layout(title: string, user: Row | null, body: string, extra = '', namaSekolah = namaSekolahTampil()): string {
   const menu = menuUntuk(user);
   const aktif = kunciAktif(title);
@@ -285,7 +320,7 @@ export function layout(title: string, user: Row | null, body: string, extra = ''
     ? `<aside class="sidebar"><div class="side-logo">GezyPiket<div class="side-sekolah">${esc(namaSekolah)}</div></div>
     <nav class="side-nav">${menu.map((m) => tautan(m, 'side-link', true)).join('')}</nav>
     <div class="side-bottom">
-      <div class="side-user"><span class="avatar">${esc((user.nama || '?').trim().charAt(0).toUpperCase())}</span>
+      <div class="side-user">${avatarPengguna(user)}
       <span><span class="nama">${esc(user.nama)}</span><br><span class="peran">${esc(user.peran)}${Number(user.hanya_lihat ?? 0) ? ' · Hanya lihat' : ''}</span></span>
       <a class="keluar" href="/logout">Keluar</a></div>
     </div></aside>`
@@ -311,7 +346,11 @@ export function layout(title: string, user: Row | null, body: string, extra = ''
     <button class="top-btn tema-ikon" onclick="toggleTema()" aria-label="Ganti tema" title="Ganti tema">☀️</button>
     <div class="top-notif"><button class="top-btn notif-btn" id="notifBtn" onclick="toggleNotifikasi(event)" aria-label="Notifikasi" title="Notifikasi" aria-haspopup="true" aria-expanded="false" aria-controls="notifPanel">${ikon('lonceng')}<span class="notif-badge" id="notifBadge" hidden></span></button>
     <div class="notif-panel" id="notifPanel" hidden role="menu" aria-label="Notifikasi"><div class="notif-kepala"><span class="notif-judul-panel">Notifikasi</span><button type="button" class="notif-semua" id="notifSemua" onclick="tandaiSemuaNotifikasi(event)" hidden>Tandai semua sudah dibaca</button></div>
-    <div id="notifIsi"><p class="notif-status">Memuat notifikasi…</p></div></div></div></header>`
+    <div id="notifIsi"><p class="notif-status">Memuat notifikasi…</p></div></div></div>
+    <div class="top-akun"><button class="akun-btn" id="akunBtn" onclick="toggleAkun(event)" aria-label="Menu akun ${esc(user.nama)}" title="Menu akun" aria-haspopup="true" aria-expanded="false" aria-controls="akunPanel">${avatarPengguna(user)}</button>
+    <div class="akun-panel" id="akunPanel" hidden role="menu" aria-label="Menu akun">
+    <div class="akun-kepala">${avatarPengguna(user)}<span><span class="akun-nama">${esc(user.nama)}</span><br><span class="akun-peran">${esc(user.peran)}${Number(user.hanya_lihat ?? 0) ? ' · Hanya lihat' : ''} · ${esc(user.username)}</span></span></div>
+    <a class="akun-item" href="/logout" role="menuitem">Keluar</a></div></div></header>`
     : '';
   return `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} — GezyPiket</title><link rel="icon" type="image/svg+xml" href="/public/favicon.svg"><link rel="manifest" href="/public/manifest.json"><style>${CSS}</style></head>
@@ -335,7 +374,12 @@ if(badge){badge.hidden=!n;badge.textContent=n>99?'99+':String(n);}
 if(b)b.setAttribute('aria-label',n?'Notifikasi, '+n+' belum dibaca':'Notifikasi');
 if(semua)semua.hidden=!n;}
 function tutupNotifikasi(){var p=document.getElementById('notifPanel');if(p)p.hidden=true;var b=document.getElementById('notifBtn');if(b)b.setAttribute('aria-expanded','false');}
-function toggleNotifikasi(ev){if(ev)ev.stopPropagation();var p=document.getElementById('notifPanel');if(!p)return;var buka=p.hidden;if(buka&&typeof tutupAplikasi==='function')tutupAplikasi();p.hidden=!buka;var b=document.getElementById('notifBtn');if(b)b.setAttribute('aria-expanded',String(buka));if(buka)muatNotifikasi();}
+function toggleNotifikasi(ev){if(ev)ev.stopPropagation();var p=document.getElementById('notifPanel');if(!p)return;var buka=p.hidden;if(buka){if(typeof tutupAplikasi==='function')tutupAplikasi();tutupAkun();}p.hidden=!buka;var b=document.getElementById('notifBtn');if(b)b.setAttribute('aria-expanded',String(buka));if(buka)muatNotifikasi();}
+// Menu akun header (1.19.0): bulatan foto/inisial paling kanan
+// membuka panel nama+peran+Keluar; saling menutup dengan panel
+// aplikasi dan lonceng, Escape/klik luar menutup.
+function tutupAkun(){var p=document.getElementById('akunPanel');if(p)p.hidden=true;var b=document.getElementById('akunBtn');if(b)b.setAttribute('aria-expanded','false');}
+function toggleAkun(ev){if(ev)ev.stopPropagation();var p=document.getElementById('akunPanel');if(!p)return;var buka=p.hidden;if(buka){if(typeof tutupAplikasi==='function')tutupAplikasi();tutupNotifikasi();}p.hidden=!buka;var b=document.getElementById('akunBtn');if(b)b.setAttribute('aria-expanded',String(buka));}
 function waktuNotifikasi(iso){var d=new Date(iso);if(isNaN(d))return'';try{return d.toLocaleString('id-ID',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});}catch(e){return d.toLocaleString();}}
 function itemNotifikasi(n){var el=document.createElement(n.tautan?'a':'div');el.className='notif-item'+(n.dibaca?'':' belum');if(n.tautan)el.href=n.tautan;
 var judul=document.createElement('span');judul.className='notif-item-judul';
@@ -359,7 +403,7 @@ if(document.getElementById('notifBtn')){fetch('/api/notifikasi',{headers:{'Accep
 // Gagal ambil -> panel tetap hanya tautan Portal GezyLogin.
 var aplikasiDimuat=false;
 function tutupAplikasi(){var p=document.getElementById('aplikasiPanel');if(p)p.hidden=true;var b=document.getElementById('aplikasiBtn');if(b)b.setAttribute('aria-expanded','false');}
-function toggleAplikasi(ev){if(ev)ev.stopPropagation();var p=document.getElementById('aplikasiPanel');if(!p)return;var buka=p.hidden;if(buka)tutupNotifikasi();p.hidden=!buka;var b=document.getElementById('aplikasiBtn');if(b)b.setAttribute('aria-expanded',String(buka));if(buka)muatAplikasi();}
+function toggleAplikasi(ev){if(ev)ev.stopPropagation();var p=document.getElementById('aplikasiPanel');if(!p)return;var buka=p.hidden;if(buka){tutupNotifikasi();tutupAkun();}p.hidden=!buka;var b=document.getElementById('aplikasiBtn');if(b)b.setAttribute('aria-expanded',String(buka));if(buka)muatAplikasi();}
 function ubinAplikasi(a){var el=document.createElement(a.di_sini||!a.href?'span':'a');el.className='aplikasi-ubin'+(a.di_sini?' di-sini':'');if(el.tagName==='A')el.href=a.href;if(a.di_sini){el.setAttribute('aria-current','page');el.title='Sedang dibuka';}
 var ikon=document.createElement('span');ikon.className='aplikasi-ikon';ikon.setAttribute('aria-hidden','true');
 if(a.icon&&/^https?:\\/\\//.test(a.icon)){var img=document.createElement('img');img.src=a.icon;img.alt='';img.loading='lazy';img.referrerPolicy='no-referrer';ikon.appendChild(img);}
@@ -405,9 +449,11 @@ inp.focus({preventScroll:true});
 try{if(awal!==null)inp.setSelectionRange(awal,akhir);}catch(e){}
 });
 document.addEventListener('click',function(ev){var p=document.getElementById('notifPanel');if(p&&!p.hidden&&!p.contains(ev.target))tutupNotifikasi();
-var ap=document.getElementById('aplikasiPanel');if(ap&&!ap.hidden&&!ap.contains(ev.target))tutupAplikasi();});
+var ap=document.getElementById('aplikasiPanel');if(ap&&!ap.hidden&&!ap.contains(ev.target))tutupAplikasi();
+var ak=document.getElementById('akunPanel');if(ak&&!ak.hidden&&!ak.contains(ev.target))tutupAkun();});
 document.addEventListener('keydown',function(ev){if(ev.key==='Escape'){var p=document.getElementById('aplikasiPanel');if(p&&!p.hidden){tutupAplikasi();var b=document.getElementById('aplikasiBtn');if(b)b.focus();}
-var np=document.getElementById('notifPanel');if(np&&!np.hidden){tutupNotifikasi();var nb=document.getElementById('notifBtn');if(nb)nb.focus();}}});
+var np=document.getElementById('notifPanel');if(np&&!np.hidden){tutupNotifikasi();var nb=document.getElementById('notifBtn');if(nb)nb.focus();}
+var ak=document.getElementById('akunPanel');if(ak&&!ak.hidden){tutupAkun();var ab=document.getElementById('akunBtn');if(ab)ab.focus();}}});
 </script>${extra}</body></html>`;
 }
 

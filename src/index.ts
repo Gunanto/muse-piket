@@ -46,6 +46,7 @@ import {
 } from './wa';
 import { sapaanBeranda } from './sapaan';
 import { ambilDaftarAplikasi } from './aplikasi';
+import { bacaFotoPengguna, segarkanFotoPengguna } from './foto';
 import {
   daftarNotifikasi, jumlahBelumDibaca, tandaiDibaca, tandaiSemuaDibaca,
   picuPeriksaBelumAbsenDiLatar, parseTanggalLibur,
@@ -688,6 +689,27 @@ app.get('/api/aplikasi', async ({ user, set }) => {
   });
 });
 
+// ---------- Foto profil pusat header (1.19.0) ----------
+// Salinan lokal foto GezyLogin milik pengguna yang sedang login,
+// disajikan hanya ke pemiliknya (sesi wajib). Belum ada salinan
+// -> 404, header menampilkan inisial. URL berpenanda versi
+// (?v=photo_updated_at) jadi cache privat boleh lama; foto baru
+// selalu URL baru.
+app.get('/foto-saya', async ({ user, set }) => {
+  const u = needLogin(user);
+  const foto = await bacaFotoPengguna(u.id);
+  if (!foto) {
+    set.status = 404;
+    return { ok: false, error: 'Foto profil belum ada' };
+  }
+  return new Response(foto.foto as BodyInit, {
+    headers: {
+      'Content-Type': foto.mime,
+      'Cache-Control': 'private, max-age=86400, immutable',
+    },
+  });
+});
+
 // ---------- Notifikasi lonceng header (1.18.0) ----------
 // Per pengguna, tersimpan di database aplikasi (migrasi 013),
 // mode mandiri tetap jalan. Panel header memuat daftar ini saat
@@ -949,6 +971,37 @@ app.get('/auth/callback', async ({ query, cookie, set }) => {
   const token = await createSession(u.id);
   await q('UPDATE users SET terakhir_login = NOW() WHERE id = ?', [u.id]);
   await logAktivitas(u.id, 'login_sso', 'users', u.id, null, { username: identitas.username });
+  // Foto profil pusat (1.19.0): bila klaim userinfo membawa
+  // penanda foto (picture / has_photo), segarkan salinan lokal
+  // sendiri di latar belakang — login tidak menunggu unduhan,
+  // halaman berikutnya menampilkan foto terbaru. Tanpa klaim
+  // foto / sinkronisasi belum dikonfigurasi: tidak disentuh,
+  // sinkronisasi Directory yang menyegarkan.
+  if (identitas.foto && syncConfigured()) {
+    const penanda = identitas.foto;
+    const userId = u.id;
+    const sub = identitas.sub;
+    void (async () => {
+      try {
+        const cfgDir = directoryConfig();
+        const tokenDir = await requestToken(cfgDir, fetch);
+        const lokal = await bacaFotoPengguna(userId);
+        await segarkanFotoPengguna({
+          baseUrl: cfgDir.baseUrl,
+          token: tokenDir,
+          fetchFn: fetch,
+          fetchTimeoutMs: cfgDir.fetchTimeoutMs,
+          userId,
+          sub,
+          penanda,
+          lokalAda: Boolean(lokal),
+          lokalPada: lokal?.pusatPada ?? null,
+        });
+      } catch {
+        // Best effort: foto lama/inisial tetap tampil.
+      }
+    })();
+  }
   segarkanNamaSekolahDiLatar();
   (cookie as any).sesi.set({ value: token, httpOnly: true, path: '/', maxAge: 7 * 24 * 3600, sameSite: 'lax' });
   set.headers.location = '/';

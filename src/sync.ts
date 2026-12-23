@@ -52,6 +52,14 @@
 // dicatat di catatan laporan. Kop cetak resmi (pengaturan lokal
 // nama_sekolah/teks_kop_cetak) tidak disentuh.
 //
+// Foto profil pusat (1.19.0): baris Directory membawa penanda
+// has_photo + photo_updated_at (GezyLogin 1.45.0); salinan lokal
+// di tabel foto_pengguna disegarkan di akhir terapkan — unduh
+// hanya bila penanda berubah, hapus salinan bila foto pusat
+// dihapus pengguna, baris tanpa penanda tidak menyentuh apa pun
+// (src/foto.ts). Simulasi hanya melaporkan jumlahnya. Kegagalan
+// unduh foto tidak menggagalkan sinkronisasi data master.
+//
 // Jenis kelamin (1.8.0): profil Directory mengekspos jenis_kelamin
 // L/P/null; disalin ke users.jenis_kelamin (migrasi 009) untuk sapaan
 // Beranda Bpk./Ibu, pola sama dengan phone — pusat menang termasuk
@@ -63,6 +71,13 @@ import { hashPassword, logAktivitas } from './auth';
 import { ssoConfig, hanyaLihatDariRoles, type PeranLokal } from './sso';
 import { parseNamaSekolahPusat, parseTeksFooterPusat, parseKelolaMasterLokalPusat, terapkanNamaSekolahPusat } from './sekolah';
 import { notifikasiBarisGagalSync } from './notifikasi';
+import {
+  keputusanFoto,
+  penandaFotoDariBaris,
+  petaFotoLokal,
+  segarkanFotoPengguna,
+  type PenandaFoto,
+} from './foto';
 
 // ---------------------------------------------------------------------------
 // Konfigurasi
@@ -344,8 +359,11 @@ export interface DirectoryProfile {
   /** Nomor HP pusat (1.7.0); null = belum diisi di pusat. */
   phone?: string | null;
   jenis_kelamin?: string | null;
+  /** Penanda foto profil pusat (1.19.0, GezyLogin 1.45.0). */
+  has_photo?: boolean;
+  photo_updated_at?: string | null;
   identities?: { type: string; value: string }[];
-  parents?: { sub: string; name: string; username: string; relation: string | null; phone?: string | null; jenis_kelamin?: string | null }[];
+  parents?: { sub: string; name: string; username: string; relation: string | null; phone?: string | null; jenis_kelamin?: string | null; has_photo?: boolean; photo_updated_at?: string | null }[];
   children?: { sub: string; name: string; username: string; relation: string | null; phone?: string | null }[];
 }
 
@@ -811,6 +829,18 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
   try {
     const token = await requestToken(cfg, fetchFn);
 
+    // Penanda foto pusat per sub (1.19.0), dikumpulkan dari semua
+    // baris Directory yang membawanya (daftar guru/staf/siswa,
+    // profil, parents[]); profil yang berhasil diambil menimpa
+    // penanda daftar karena paling mutakhir. Dipakai langkah 9.
+    const penandaFoto = new Map<string, PenandaFoto>();
+    const catatPenandaFoto = (sub: unknown, row: any) => {
+      const penanda = penandaFotoDariBaris(row);
+      if (penanda && sub !== undefined && sub !== null && String(sub)) {
+        penandaFoto.set(String(sub), penanda);
+      }
+    };
+
     // Nama sekolah + teks footer pusat (1.10.0 + 1.11.0):
     // kegagalan di sini tidak boleh menggagalkan sinkronisasi
     // data master di bawah.
@@ -870,6 +900,7 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
     // --- Kumpulkan sub staf: penugasan + wali kelas + guru wali ---
     const staffFallback = new Map<string, DirectoryProfile>();
     for (const t of dirTeachers as any[]) {
+      catatPenandaFoto(t.sub, t);
       if (!staffFallback.has(String(t.sub))) {
         staffFallback.set(String(t.sub), {
           sub: String(t.sub), name: t.name, username: t.username, roles: ['guru'],
@@ -879,6 +910,7 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
       }
     }
     for (const c of dirClasses as DirectoryClass[]) {
+      if (c.wali) catatPenandaFoto(c.wali.sub, c.wali);
       if (c.wali && !staffFallback.has(String(c.wali.sub))) {
         staffFallback.set(String(c.wali.sub), {
           sub: String(c.wali.sub), name: c.wali.name, username: c.wali.username, roles: ['guru'],
@@ -906,6 +938,7 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
     try {
       const { staff } = await directoryGet(cfg, token, '/api/directory/staff', fetchFn);
       for (const s of (staff ?? []) as any[]) {
+        catatPenandaFoto(s.sub, s);
         const sub = String(s.sub);
         if (staffFallback.has(sub)) continue;
         const roles = Array.isArray(s.roles) ? s.roles.map(String) : [];
@@ -959,6 +992,7 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
     const studentFallback = new Map<string, DirectoryProfile>();
     for (const rows of classStudentLists) {
       for (const s of rows) {
+        catatPenandaFoto(s.sub, s);
         if (!studentFallback.has(String(s.sub))) {
           studentFallback.set(String(s.sub), {
             sub: String(s.sub), name: s.name, username: s.username, roles: ['murid'],
@@ -1011,6 +1045,17 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
     const ortuProfiles = await fetchProfiles(
       cfg, token, fetchFn, [...ortuFallback.keys()], 'ortu', errors, ortuFallback,
     );
+    // Penanda foto dari profil (bila pusat mengirimnya di profil)
+    // menimpa penanda daftar; parents[] ikut dicatat supaya ortu
+    // yang fotonya diatur di pusat ikut tersegarkan.
+    for (const profiles of [staffProfiles, studentProfiles, ortuProfiles]) {
+      for (const [sub, profile] of profiles) {
+        catatPenandaFoto(sub, profile);
+        for (const parent of profile.parents ?? []) {
+          catatPenandaFoto(parent.sub, parent);
+        }
+      }
+    }
 
     // --- Snapshot lokal ---
     const ctx: Ctx = {
@@ -1457,6 +1502,60 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
       ctx.murid.filter((m) => m.id > 0 && !ctx.matchedMuridIds.has(m.id)),
       (m) => `${m.nama} (${m.nis})`,
     );
+
+    // 9) Foto profil pusat (1.19.0): segarkan salinan lokal
+    // pengguna tertaut yang penandanya dikenal. Pengguna yang
+    // belum mengatur foto di pusat tidak disentuh (header
+    // inisial); foto pusat yang dihapus menghapus salinannya.
+    // Simulasi hanya menghitung; terapkan mengunduh yang berubah.
+    try {
+      const fotoLokal = await petaFotoLokal();
+      const tugasFoto: { userId: number; sub: string; penanda: PenandaFoto }[] = [];
+      for (const [sub, penanda] of penandaFoto) {
+        const lokal = ctx.users.find((u) => u.gezylogin_sub === sub && u.id > 0);
+        if (lokal) tugasFoto.push({ userId: Number(lokal.id), sub, penanda });
+      }
+      const perluUnduh = tugasFoto.filter(
+        (t) => keputusanFoto(t.penanda, fotoLokal.has(t.userId), fotoLokal.get(t.userId) ?? null) === 'unduh',
+      );
+      const perluHapus = tugasFoto.filter(
+        (t) => keputusanFoto(t.penanda, fotoLokal.has(t.userId), fotoLokal.get(t.userId) ?? null) === 'hapus',
+      );
+      if (!write) {
+        if (perluUnduh.length || perluHapus.length) {
+          catatan.push(
+            `Foto profil pusat (simulasi): ${perluUnduh.length} foto akan diunduh/diperbarui` +
+            (perluHapus.length ? `, ${perluHapus.length} salinan akan dihapus karena foto pusatnya sudah dihapus` : '') +
+            '; jalankan Sinkronkan Sekarang untuk menerapkannya.',
+          );
+        }
+      } else if (perluUnduh.length || perluHapus.length) {
+        const hasil = await mapPool([...perluUnduh, ...perluHapus], 8, (t) =>
+          segarkanFotoPengguna({
+            baseUrl: cfg.baseUrl,
+            token,
+            fetchFn,
+            fetchTimeoutMs: cfg.fetchTimeoutMs,
+            userId: t.userId,
+            sub: t.sub,
+            penanda: t.penanda,
+            lokalAda: fotoLokal.has(t.userId),
+            lokalPada: fotoLokal.get(t.userId) ?? null,
+          }),
+        );
+        const diunduh = hasil.filter((h) => h === 'diunduh').length;
+        const dihapus = hasil.filter((h) => h === 'dihapus').length;
+        const gagal = hasil.filter((h) => h === 'gagal').length;
+        catatan.push(
+          `Foto profil pusat: ${diunduh} foto diunduh/diperbarui ke salinan lokal` +
+          (dihapus ? `, ${dihapus} salinan dihapus mengikuti penghapusan di pusat` : '') +
+          (gagal ? `, ${gagal} gagal diunduh (foto lama/inisial tetap tampil; coba sinkronisasi lagi)` : '') +
+          '.',
+        );
+      }
+    } catch {
+      catatan.push('Foto profil pusat belum bisa disegarkan pada putaran ini; data master tetap tersinkron dan foto lama/inisial tetap tampil.');
+    }
 
     return finish('selesai');
   } catch (e) {

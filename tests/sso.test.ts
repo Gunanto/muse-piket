@@ -143,7 +143,7 @@ describe('PKCE, state, dan URL authorize', () => {
 describe('parseUserinfo', () => {
   test('bentuk GezyLogin diterima, sub angka menjadi string', () => {
     expect(parseUserinfo({ sub: 12, name: 'Guru Uji', username: '1985', roles: ['guru'], school: 'SMPN 1 Punggur' }))
-      .toEqual({ sub: '12', username: '1985', name: 'Guru Uji', roles: ['guru'] });
+      .toEqual({ sub: '12', username: '1985', name: 'Guru Uji', roles: ['guru'], foto: null });
   });
   test('tanpa sub atau username ditolak', () => {
     expect(parseUserinfo({ username: 'x' })).toBeNull();
@@ -153,7 +153,7 @@ describe('parseUserinfo', () => {
   });
   test('roles bukan array menjadi kosong, nama kosong memakai username', () => {
     expect(parseUserinfo({ sub: '1', username: 'x', roles: 'guru' }))
-      .toEqual({ sub: '1', username: 'x', name: 'x', roles: [] });
+      .toEqual({ sub: '1', username: 'x', name: 'x', roles: [], foto: null });
   });
 });
 
