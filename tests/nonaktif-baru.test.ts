@@ -47,9 +47,9 @@ describe('penjaga sumber sinkronisasi nonaktif', () => {
     expect(syncTs).toContain('jadi akun ortu tidak dibuat yatim');
   });
 
-  test('versi 1.17.6 sinkron APP_VERSION + package.json', () => {
-    expect(APP_VERSION).toBe('1.17.6');
+  test('versi 1.18.0 sinkron APP_VERSION + package.json', () => {
+    expect(APP_VERSION).toBe('1.18.0');
     const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-    expect(pkg.version).toBe('1.17.6');
+    expect(pkg.version).toBe('1.18.0');
   });
 });

@@ -27,13 +27,16 @@ export const PESAN_HANYA_LIHAT =
 /**
  * Gerbang mutasi akun hanya-lihat (1.17.5): semua permintaan
  * non-GET ditolak, kecuali keluar dan ganti kata sandi sendiri
- * (masuk/login tidak punya sesi pengguna). GET /wa/hubungi ikut
+ * (masuk/login tidak punya sesi pengguna). Menandai notifikasi
+ * lonceng sendiri sudah dibaca juga boleh (1.18.0) — itu data
+ * pribadi akunnya, bukan data sekolah. GET /wa/hubungi ikut
  * ditolak karena endpoint itu mencatat "sudah dihubungi" sebelum
  * mengalihkan ke wa.me — itu mutasi walau metodenya GET.
  */
 export function mutasiDitolakHanyaLihat(method: string, path: string): boolean {
   if (path === '/wa/hubungi') return true;
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
+  if (path.startsWith('/api/notifikasi/')) return false;
   const boleh = ['/api/auth/logout', '/ganti-sandi', '/login', '/api/auth/login'];
   return !boleh.includes(path);
 }

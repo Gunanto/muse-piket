@@ -46,6 +46,10 @@ import {
 } from './wa';
 import { sapaanBeranda } from './sapaan';
 import { ambilDaftarAplikasi } from './aplikasi';
+import {
+  daftarNotifikasi, jumlahBelumDibaca, tandaiDibaca, tandaiSemuaDibaca,
+  picuPeriksaBelumAbsenDiLatar,
+} from './notifikasi';
 
 const PORT = Number(process.env.PORT || 3106);
 const loginAttempts = new Map<string, { n: number; until: number }>();
@@ -682,6 +686,54 @@ app.get('/api/aplikasi', async ({ user, set }) => {
       di_sini: a.diSini,
     })),
   });
+});
+
+// ---------- Notifikasi lonceng header (1.18.0) ----------
+// Per pengguna, tersimpan di database aplikasi (migrasi 013),
+// mode mandiri tetap jalan. Panel header memuat daftar ini saat
+// dibuka; angka lonceng dimuat sekali saat halaman dibuka.
+// Peristiwa: Belum Absen lewat jam batas -> piket + wali kelas
+// (src/notifikasi.ts, dipicu akses dasbor + berkala), Baris Gagal
+// sinkronisasi -> admin (src/sync.ts). Klik notifikasi menandai
+// dibaca lalu menuju halaman terkaitnya; ada juga Tandai semua
+// sudah dibaca. Akun hanya-lihat boleh menandai notifikasinya
+// sendiri (gerbang di src/auth.ts).
+app.get('/api/notifikasi', async ({ user, set }) => {
+  const u = needLogin(user);
+  const [rows, belumDibaca] = await Promise.all([
+    daftarNotifikasi(u.id),
+    jumlahBelumDibaca(u.id),
+  ]);
+  set.headers['cache-control'] = 'private, no-store';
+  return json({
+    ok: true,
+    belumDibaca,
+    notifikasi: rows.map((r) => ({
+      id: Number(r.id),
+      jenis: r.jenis,
+      judul: r.judul,
+      isi: r.isi,
+      tautan: r.tautan,
+      dibaca: !!r.dibaca_pada,
+      dibuat: r.created_at instanceof Date
+        ? r.created_at.toISOString()
+        : String(r.created_at),
+    })),
+  });
+});
+
+app.post('/api/notifikasi/dibaca-semua', async ({ user }) => {
+  const u = needLogin(user);
+  const ditandai = await tandaiSemuaDibaca(u.id);
+  return json({ ok: true, ditandai, belumDibaca: 0 });
+});
+
+app.post('/api/notifikasi/:id/dibaca', async ({ user, params }) => {
+  const u = needLogin(user);
+  const id = Number(params.id);
+  if (!Number.isInteger(id) || id <= 0) return errJson('Notifikasi tidak dikenal', 404);
+  await tandaiDibaca(u.id, id);
+  return json({ ok: true, belumDibaca: await jumlahBelumDibaca(u.id) });
 });
 
 app.get('/logout', async ({ cookie, set }) => {
@@ -1374,6 +1426,11 @@ app.get('/', async ({ user, set }) => {
   const data: any = {};
   const tanggal = todayStr();
   if (u.peran === 'GURU' || u.peran === 'ADMIN') {
+    // Lonceng (1.18.0): akses dasbor sesudah jam batas melahirkan
+    // notifikasi Belum Absen per kelas ke piket + wali kelas
+    // (throttled + dedup di src/notifikasi.ts, tidak pernah
+    // menggagalkan halaman).
+    await picuPeriksaBelumAbsenDiLatar();
     data.piketHariIni = await isPiketOnDuty(u, tanggal);
     // Sapaan Beranda (1.8.0): status piket dari jadwal_piket hari
     // ini zona Asia/Jakarta (bukan zona server), sebutan Bpk./Ibu
@@ -4128,5 +4185,15 @@ if (import.meta.main) {
   // berkala 15 menit geseran menit khas klien, paksa harian 01.00
   // WIB. GEZYLOGIN_AUTO_SYNC=0 mematikan. Semua di latar belakang.
   mulaiPenjadwalSyncOtomatis();
+  // Lonceng Belum Absen lewat jam batas (1.18.0): pemeriksaan
+  // berkala 15 menit supaya notifikasi lahir walau tidak ada yang
+  // membuka dasbor sesudah jam batas; dedup per kelas per hari
+  // membuat pemeriksaan berulang tidak menumpuk spam.
+  void picuPeriksaBelumAbsenDiLatar();
+  const timerNotifikasi = setInterval(
+    () => void picuPeriksaBelumAbsenDiLatar(),
+    15 * 60 * 1000,
+  );
+  (timerNotifikasi as any).unref?.();
 }
 export { app };

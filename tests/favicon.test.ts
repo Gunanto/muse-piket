@@ -21,7 +21,7 @@ describe('favicon GezyPiket', () => {
     expect(svg).toContain('stroke="#ffffff" stroke-width="1.6"');
     expect(svg).toContain('<circle cx="12" cy="12" r="7.5"');
     expect(svg).toContain('d="M8.3 12.6 L10.9 15.2 L15.7 9.6"');
-    expect(APP_VERSION).toBe('1.17.6');
+    expect(APP_VERSION).toBe('1.18.0');
   });
 
   test('layout + halaman login merujuk favicon', () => {

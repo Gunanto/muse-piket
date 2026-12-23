@@ -62,6 +62,7 @@ import { q, q1, type Row } from './db';
 import { hashPassword, logAktivitas } from './auth';
 import { ssoConfig, hanyaLihatDariRoles, type PeranLokal } from './sso';
 import { parseNamaSekolahPusat, parseTeksFooterPusat, parseKelolaMasterLokalPusat, terapkanNamaSekolahPusat } from './sekolah';
+import { notifikasiBarisGagalSync } from './notifikasi';
 
 // ---------------------------------------------------------------------------
 // Konfigurasi
@@ -675,7 +676,7 @@ const STALE_RUN_MS = 15 * 60 * 1000;
 
 export async function failStaleRuns(now = Date.now()): Promise<number> {
   const stale = await q<Row>(
-    "SELECT id, started_at FROM sync_runs WHERE status = 'berjalan'",
+    "SELECT id, started_at, mode, started_by FROM sync_runs WHERE status = 'berjalan'",
   );
   let n = 0;
   for (const run of stale) {
@@ -684,6 +685,14 @@ export async function failStaleRuns(now = Date.now()): Promise<number> {
         "UPDATE sync_runs SET status = 'gagal', finished_at = NOW(), errors = ? WHERE id = ?",
         [JSON.stringify([{ entitas: 'sync', kunci: String(run.id), pesan: 'Sinkronisasi macet (tidak selesai dalam 15 menit, kemungkinan aplikasi restart di tengah jalan) dan ditandai gagal. Data yang sudah tertulis sebelum macet tetap ada; jalankan sinkronisasi lagi untuk melengkapinya.' }]), run.id],
       );
+      // Lonceng admin (1.18.0): run macet yang ditandai gagal
+      // sama perlunya diketahui admin seperti Baris Gagal biasa.
+      await notifikasiBarisGagalSync({
+        runId: Number(run.id),
+        mode: run.mode === 'simulasi' ? 'simulasi' : 'terapkan',
+        jumlahGagal: 1,
+        pelakuUserId: run.started_by ? Number(run.started_by) : null,
+      });
       n++;
     }
   }
@@ -733,6 +742,12 @@ export async function startSync(
           "UPDATE sync_runs SET status = 'gagal', finished_at = NOW(), errors = ? WHERE id = ?",
           [JSON.stringify([{ entitas: 'sync', kunci: String(runId), pesan: `Sinkronisasi latar belakang gagal: ${e instanceof Error ? e.message : 'kesalahan tidak dikenal'}.` }]), runId],
         );
+        await notifikasiBarisGagalSync({
+          runId,
+          mode: opts.mode,
+          jumlahGagal: 1,
+          pelakuUserId: opts.triggeredBy?.id ?? null,
+        });
       } catch { /* run macet akan ditandai failStaleRuns */ }
     })
     .finally(() => {
@@ -773,6 +788,16 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
       mode: opts.mode, status, counts, errors, catatan, runId,
       durasiMs: Date.now() - mulaiMs,
     };
+    // Lonceng admin (1.18.0): terapkan dengan Baris Gagal
+    // menotifikasi admin lain (pelaku sendiri tidak; sinkronisasi
+    // otomatis menotifikasi semua admin). Best effort di dalam
+    // notifikasiBarisGagalSync — tidak menggagalkan sinkronisasi.
+    await notifikasiBarisGagalSync({
+      runId,
+      mode: opts.mode,
+      jumlahGagal: errors.length,
+      pelakuUserId: opts.triggeredBy?.id ?? null,
+    });
     if (opts.onSelesai) {
       try {
         await opts.onSelesai(report);
