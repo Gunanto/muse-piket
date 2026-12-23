@@ -48,7 +48,7 @@ import { sapaanBeranda } from './sapaan';
 import { ambilDaftarAplikasi } from './aplikasi';
 import {
   daftarNotifikasi, jumlahBelumDibaca, tandaiDibaca, tandaiSemuaDibaca,
-  picuPeriksaBelumAbsenDiLatar,
+  picuPeriksaBelumAbsenDiLatar, parseTanggalLibur,
 } from './notifikasi';
 
 const PORT = Number(process.env.PORT || 3106);
@@ -3218,6 +3218,7 @@ app.get('/admin/pengaturan', async ({ user, query }) => {
   if (u.peran !== 'ADMIN') return new Response('Hanya admin', { status: 403 });
   const { jamMasuk, batas } = await pengaturanAbsensi();
   const jamBatas = await jamBatasBelumAbsen();
+  const tanggalLibur = await getSetting('tanggal_libur', '');
   const isi = `${kartuPesan(String((query as any).pesan || ''), String((query as any).galat || ''))}
   <div class="card"><h2>Pengaturan absensi harian</h2>
   <p class="muted">Scan sesudah jam masuk sekolah + batas terlambat tercatat <b>Terlambat</b>;
@@ -3233,6 +3234,13 @@ app.get('/admin/pengaturan', async ({ user, query }) => {
   <p class="muted">Murid yang masih Belum Absen baru masuk daftar <a href="/perlu-dihubungi">Perlu Dihubungi</a>
   sesudah jam ini (bawaan 08:00), supaya orang tua tidak dihubungi sebelum murid selesai scan pagi.
   Alpa dan Terlambat tampil sejak dicatat, tidak menunggu jam batas.</p>
+  <label>Tanggal libur sekolah (notifikasi Belum Absen tidak dikirim pada tanggal ini)</label>
+  <textarea name="tanggal_libur" rows="4" placeholder="2026-12-25&#10;2026-12-24 s.d. 2027-01-02">${esc(tanggalLibur)}</textarea>
+  <p class="muted">Hari <b>Minggu selalu libur</b> dan tidak perlu ditulis. Isi tanggal merah/libur semester
+  satu entri per baris dengan format <b>tahun-bulan-tanggal</b>, contoh <b>2026-12-25</b> untuk satu hari
+  atau <b>2026-12-24 s.d. 2027-01-02</b> untuk rentang libur. Pada tanggal-tanggal itu lonceng
+  &quot;murid Belum Absen&quot; tidak dikirim ke guru piket dan wali kelas. Kosongkan bila tidak ada
+  libur tambahan.</p>
   <button class="btn" style="margin-top:10px">Simpan</button></form></div>`;
   return adminHalaman('Pengaturan', u, 'pengaturan', isi);
 });
@@ -4089,19 +4097,31 @@ app.post('/admin/pengaturan', async ({ user, body, set }) => {
   const jamBatas = b.jam_batas_belum_absen === undefined
     ? await jamBatasBelumAbsen()
     : parseJam(String(b.jam_batas_belum_absen || ''));
+  // Tanggal libur (1.18.1): field boleh tidak ada (form lama) —
+  // nilai tersimpan dipertahankan. Format salah ditolak dengan
+  // pesan bahasa manusia dan TIDAK ada pengaturan apa pun yang
+  // disimpan, supaya nilai lama tidak tertimpa diam-diam.
+  const libur = b.tanggal_libur === undefined
+    ? parseTanggalLibur(await getSetting('tanggal_libur', ''))
+    : parseTanggalLibur(String(b.tanggal_libur || ''));
   if (!jamMasuk || !jamBatas || !Number.isInteger(batas) || batas < 0 || batas > 240) {
     set.headers.location = `/admin/pengaturan?galat=${encodeURIComponent('Jam masuk sekolah, batas terlambat, atau jam batas Belum Absen tidak valid. Jam tulis HH:MM, batas 0–240 menit.')}`;
     set.status = 302;
     return '';
   }
+  if (!libur.ok) {
+    set.headers.location = `/admin/pengaturan?galat=${encodeURIComponent(libur.galat + ' Pengaturan tidak disimpan.')}`;
+    set.status = 302;
+    return '';
+  }
   await q(
-    'INSERT INTO pengaturan (kunci, nilai) VALUES (?, ?), (?, ?), (?, ?) ON DUPLICATE KEY UPDATE nilai = VALUES(nilai)',
+    'INSERT INTO pengaturan (kunci, nilai) VALUES (?, ?), (?, ?), (?, ?), (?, ?) ON DUPLICATE KEY UPDATE nilai = VALUES(nilai)',
     ['jam_masuk_sekolah', jamMasuk, 'batas_terlambat_menit', String(batas),
-      'jam_batas_belum_absen', jamBatas],
+      'jam_batas_belum_absen', jamBatas, 'tanggal_libur', libur.nilai],
   );
   await logAktivitas(u.id, 'pengaturan', 'pengaturan', null, null,
-    { jamMasuk, batasTerlambatMenit: batas, jamBatasBelumAbsen: jamBatas });
-  set.headers.location = `/admin/pengaturan?pesan=${encodeURIComponent(`Pengaturan disimpan: jam masuk sekolah ${jamMasuk}, batas terlambat ${batas} menit, jam batas Belum Absen ${jamBatas}.`)}`;
+    { jamMasuk, batasTerlambatMenit: batas, jamBatasBelumAbsen: jamBatas, tanggalLibur: libur.nilai });
+  set.headers.location = `/admin/pengaturan?pesan=${encodeURIComponent(`Pengaturan disimpan: jam masuk sekolah ${jamMasuk}, batas terlambat ${batas} menit, jam batas Belum Absen ${jamBatas}, tanggal libur ${libur.rentang.length ? `${libur.rentang.length} entri` : 'tidak ada (Minggu tetap libur)'}.`)}`;
   set.status = 302;
   return '';
 });

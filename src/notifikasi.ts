@@ -23,7 +23,81 @@
 // menotifikasi semua admin).
 
 import { q, q1, getSetting, hariDariTanggal, type Row } from './db';
-import { parseJam, menitDariJam, wibDariDate, labelKelas } from './absensi';
+import { parseJam, menitDariJam, wibDariDate, labelKelas, tanggalValid } from './absensi';
+
+// ---------- Penjaga hari libur (1.18.1) ----------
+// Pemeriksaan berkala sesudah jam batas tidak boleh melahirkan
+// notifikasi Belum Absen pada hari Minggu dan hari libur
+// semester/tanggal merah: tidak ada sesi absensi hari itu, jadi
+// semua kelas periode berjalan tampak Belum Absen dan wali kelas
+// (penerima tetap, walau jadwal piket hanya Senin–Sabtu) kena
+// spam tiap hari libur. Hari Minggu selalu dilewati; tanggal
+// libur lain diatur admin di Admin -> Pengaturan (pengaturan
+// `tanggal_libur` di tabel pengaturan yang ada, tanpa migrasi)
+// supaya sekolah mandiri bisa mengisinya tanpa ubah kode.
+//
+// Format isian admin, satu entri per baris (koma/titik koma juga
+// boleh sebagai pemisah):
+//   2026-12-25
+//   2026-12-24 s.d. 2027-01-02
+// Kosong = tidak ada tanggal libur tambahan (Minggu tetap libur).
+
+export interface RentangLibur { mulai: string; selesai: string }
+
+export type HasilParseTanggalLibur =
+  | { ok: true; rentang: RentangLibur[]; nilai: string }
+  | { ok: false; galat: string };
+
+const CONTOH_LIBUR = '2026-12-25 atau rentang 2026-12-24 s.d. 2027-01-02';
+
+/**
+ * Uraikan isian tanggal libur admin. Format salah ditolak dengan
+ * pesan bahasa manusia yang menyebut entri bermasalahnya — tidak
+ * pernah disimpan diam-diam. Nilai ternormalisasi: satu entri
+ * per baris, rentang ditulis `mulai s.d. selesai`.
+ */
+export function parseTanggalLibur(teks: string): HasilParseTanggalLibur {
+  const entri = String(teks ?? '')
+    .split(/[\n\r,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (entri.length > 200) {
+    return { ok: false, galat: 'Tanggal libur terlalu banyak (maksimal 200 entri). Pakai rentang untuk libur panjang, mis. 2026-12-24 s.d. 2027-01-02.' };
+  }
+  const rentang: RentangLibur[] = [];
+  for (const e of entri) {
+    const m = e.match(/^(\d{4}-\d{2}-\d{2})(?:\s+s\.d\.\s+(\d{4}-\d{2}-\d{2}))?$/);
+    if (!m || !tanggalValid(m[1]) || (m[2] && !tanggalValid(m[2]))) {
+      return {
+        ok: false,
+        galat: `Tanggal libur "${e}" tidak dikenal. Tulis satu entri per baris dengan format tahun-bulan-tanggal, contoh ${CONTOH_LIBUR}.`,
+      };
+    }
+    const mulai = m[1];
+    const selesai = m[2] ?? m[1];
+    if (selesai < mulai) {
+      return {
+        ok: false,
+        galat: `Rentang libur "${e}" terbalik: tanggal selesai sebelum tanggal mulai. Contoh yang benar: 2026-12-24 s.d. 2027-01-02.`,
+      };
+    }
+    rentang.push({ mulai, selesai });
+  }
+  const nilai = rentang
+    .map((r) => (r.mulai === r.selesai ? r.mulai : `${r.mulai} s.d. ${r.selesai}`))
+    .join('\n');
+  return { ok: true, rentang, nilai };
+}
+
+/** Apakah tanggal 'YYYY-MM-DD' termasuk daftar libur admin itu. */
+export function tanggalTermasukLibur(tanggal: string, teksLibur: string): boolean {
+  const hasil = parseTanggalLibur(teksLibur);
+  // Isian tersimpan selalu lolos validasi saat disimpan; bila
+  // tabel diubah manual sampai rusak, jangan menelan hari
+  // sekolah — perlakukan sebagai tidak ada libur tambahan.
+  if (!hasil.ok) return false;
+  return hasil.rentang.some((r) => tanggal >= r.mulai && tanggal <= r.selesai);
+}
 
 export interface NotifikasiBaru {
   userIds: number[];
@@ -100,7 +174,9 @@ export async function tandaiSemuaDibaca(userId: number): Promise<number> {
 
 /**
  * Pemeriksaan Belum Absen lewat jam batas untuk satu tanggal.
- * Sebelum jam batas tidak melahirkan apa-apa. Sesudahnya, tiap
+ * Hari Minggu dan tanggal libur admin (pengaturan tanggal_libur)
+ * dilewati sepenuhnya (1.18.1). Sebelum jam batas tidak
+ * melahirkan apa-apa. Sesudahnya, tiap
  * kelas periode berjalan yang masih punya murid aktif Belum Absen
  * melahirkan satu notifikasi ke guru piket bertugas hari itu +
  * wali kelasnya (dedup per kelas per hari per penerima, jadi
@@ -113,9 +189,17 @@ export async function periksaBelumAbsenLewatBatas(opts: {
   tanggal?: string;
   menitSekarang?: number;
   jamBatas?: string;
+  /** Khusus tes: ganti isian pengaturan tanggal_libur. */
+  tanggalLibur?: string;
 } = {}): Promise<number> {
   const sekarang = wibDariDate(new Date());
   const tanggal = opts.tanggal ?? sekarang.tanggal;
+  // Penjaga hari libur (1.18.1) sebelum apa pun: hari Minggu dan
+  // tanggal libur admin tidak pernah melahirkan notifikasi,
+  // walau sudah lewat jam batas dan semua murid Belum Absen.
+  if (hariDariTanggal(tanggal) === 7) return 0;
+  const teksLibur = opts.tanggalLibur ?? await getSetting('tanggal_libur', '');
+  if (teksLibur.trim() && tanggalTermasukLibur(tanggal, teksLibur)) return 0;
   const menitSekarang = opts.menitSekarang ?? sekarang.menit;
   const jamBatas = opts.jamBatas
     ?? parseJam(await getSetting('jam_batas_belum_absen', '08:00'))

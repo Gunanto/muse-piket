@@ -8,6 +8,7 @@ import { hariDariTanggal } from '../src/db';
 import {
   periksaBelumAbsenLewatBatas, notifikasiBarisGagalSync,
   jumlahBelumDibaca, daftarNotifikasi,
+  parseTanggalLibur, tanggalTermasukLibur,
 } from '../src/notifikasi';
 import { resetNamaSekolahUntukTes } from '../src/sekolah';
 
@@ -119,8 +120,8 @@ afterAll(async () => {
 });
 
 describe('notifikasi lonceng (1.18.0)', () => {
-  test('versi 1.18.0', () => {
-    expect(APP_VERSION).toBe('1.18.0');
+  test('versi 1.18.1', () => {
+    expect(APP_VERSION).toBe('1.18.1');
   });
 
   test('header punya lonceng berangka + panel daftar', () => {
@@ -257,5 +258,148 @@ describe('notifikasi lonceng (1.18.0)', () => {
     expect(mutasiDitolakHanyaLihat('POST', '/api/notifikasi/1/dibaca')).toBe(false);
     expect(mutasiDitolakHanyaLihat('POST', '/api/notifikasi/dibaca-semua')).toBe(false);
     expect(mutasiDitolakHanyaLihat('POST', '/api/scan')).toBe(true);
+  });
+
+  // Penjaga hari libur (1.18.1): Minggu + tanggal libur admin
+  // tidak melahirkan notifikasi Belum Absen. Tanggal-tanggal di
+  // bawah masih dalam rentang kelas periode berjalan (s.d.
+  // 2026-12-31) dan muridnya Belum Absen, jadi tanpa penjaga
+  // wali (dan piket Senin) pasti kena. Hari-dalam-minggu
+  // diverifikasi lewat hariDariTanggal, tidak ditebak.
+  async function aturTanggalLibur(nilai: string): Promise<void> {
+    await conn.query(
+      `INSERT INTO pengaturan (kunci, nilai) VALUES ('tanggal_libur', ?)
+       ON DUPLICATE KEY UPDATE nilai = VALUES(nilai)`,
+      [nilai],
+    );
+  }
+
+  test('hari Minggu tidak melahirkan notifikasi (1.18.1)', async () => {
+    expect(hariDariTanggal('2026-12-27')).toBe(7); // Minggu
+    await aturTanggalLibur('');
+    const waliSebelum = await jumlahBelumDibaca(id.wali);
+    const baru = await periksaBelumAbsenLewatBatas({
+      tanggal: '2026-12-27', menitSekarang: 10 * 60, jamBatas: '08:00',
+    });
+    expect(baru).toBe(0);
+    expect(await jumlahBelumDibaca(id.wali)).toBe(waliSebelum);
+  });
+
+  test('tanggal libur tunggal admin tidak melahirkan notifikasi (1.18.1)', async () => {
+    expect(hariDariTanggal('2026-12-22')).toBe(2); // Selasa
+    await aturTanggalLibur('2026-12-22');
+    const baru = await periksaBelumAbsenLewatBatas({
+      tanggal: '2026-12-22', menitSekarang: 10 * 60, jamBatas: '08:00',
+    });
+    expect(baru).toBe(0);
+  });
+
+  test('tanggal di dalam rentang libur tidak melahirkan notifikasi (1.18.1)', async () => {
+    expect(hariDariTanggal('2026-12-28')).toBe(1); // Senin, piket bertugas
+    await aturTanggalLibur('2026-12-24 s.d. 2026-12-31');
+    const piketSebelum = await jumlahBelumDibaca(id.piket);
+    const waliSebelum = await jumlahBelumDibaca(id.wali);
+    const baru = await periksaBelumAbsenLewatBatas({
+      tanggal: '2026-12-28', menitSekarang: 10 * 60, jamBatas: '08:00',
+    });
+    expect(baru).toBe(0);
+    expect(await jumlahBelumDibaca(id.piket)).toBe(piketSebelum);
+    expect(await jumlahBelumDibaca(id.wali)).toBe(waliSebelum);
+  });
+
+  test('hari sekolah biasa tetap melahirkan notifikasi (1.18.1)', async () => {
+    // Rentang libur di atas sudah lewat/dikosongkan admin:
+    // Senin yang sama kini melahirkan seperti semula.
+    await aturTanggalLibur('');
+    const baru = await periksaBelumAbsenLewatBatas({
+      tanggal: '2026-12-28', menitSekarang: 10 * 60, jamBatas: '08:00',
+    });
+    // Piket: 7.1 + 7.2. Wali: 7.1 saja.
+    expect(baru).toBe(3);
+  });
+
+  test('format tanggal libur: uraian + penolakan bahasa manusia (1.18.1)', () => {
+    const ok = parseTanggalLibur('2026-12-25\n2026-12-24 s.d. 2027-01-02, 2027-01-16');
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.rentang.length).toBe(3);
+      expect(ok.nilai).toBe('2026-12-25\n2026-12-24 s.d. 2027-01-02\n2027-01-16');
+    }
+    expect(parseTanggalLibur('').ok).toBe(true);
+    expect(tanggalTermasukLibur('2026-12-28', '2026-12-24 s.d. 2027-01-02')).toBe(true);
+    expect(tanggalTermasukLibur('2027-01-03', '2026-12-24 s.d. 2027-01-02')).toBe(false);
+
+    for (const salah of ['24-12-2026', '2026-13-01', '2026-02-30', 'libur semester', '2026/12/24']) {
+      const hasil = parseTanggalLibur(salah);
+      expect(hasil.ok).toBe(false);
+      if (!hasil.ok) {
+        expect(hasil.galat).toContain(salah);
+        expect(hasil.galat).toContain('2026-12-24 s.d. 2027-01-02');
+      }
+    }
+    const terbalik = parseTanggalLibur('2027-01-02 s.d. 2026-12-24');
+    expect(terbalik.ok).toBe(false);
+    if (!terbalik.ok) expect(terbalik.galat).toContain('terbalik');
+  });
+
+  test('Admin Pengaturan: format libur salah ditolak, yang benar tersimpan (1.18.1)', async () => {
+    const login = await app.handle(new Request('http://localhost/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin-notif-1', password: 'sandi123' }),
+    }));
+    expect(login.status).toBe(200);
+    const adminCookie = (login.headers.get('set-cookie') || '').split(';')[0];
+    const kirim = (tanggalLibur: string) => app.handle(new Request(
+      'http://localhost/admin/pengaturan',
+      {
+        method: 'POST',
+        headers: { Cookie: adminCookie, 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          jam_masuk_sekolah: '07:00', batas_terlambat_menit: '10',
+          jam_batas_belum_absen: '08:00', tanggal_libur: tanggalLibur,
+        }).toString(),
+      },
+    ));
+    const nilaiLibur = async (): Promise<string> => {
+      const [rows]: any = await conn.query(
+        "SELECT nilai FROM pengaturan WHERE kunci = 'tanggal_libur'",
+      );
+      return rows[0]?.nilai ?? '';
+    };
+
+    await aturTanggalLibur('2026-12-25');
+    const ditolak = await kirim('24 Desember 2026');
+    expect(ditolak.status).toBe(302);
+    const lokasiDitolak = decodeURIComponent(ditolak.headers.get('location') || '');
+    expect(lokasiDitolak).toContain('galat=');
+    expect(lokasiDitolak).toContain('tidak dikenal');
+    expect(lokasiDitolak).toContain('Pengaturan tidak disimpan');
+    // Nilai lama tidak tertimpa diam-diam.
+    expect(await nilaiLibur()).toBe('2026-12-25');
+
+    const diterima = await kirim('2026-12-24 s.d. 2027-01-02, 2027-01-16');
+    expect(diterima.status).toBe(302);
+    expect(decodeURIComponent(diterima.headers.get('location') || '')).toContain('pesan=');
+    expect(await nilaiLibur()).toBe('2026-12-24 s.d. 2027-01-02\n2027-01-16');
+    // Pengaturan lain ikut tersimpan, tidak tertimpa kosong.
+    const [lain]: any = await conn.query(
+      "SELECT kunci, nilai FROM pengaturan WHERE kunci IN ('jam_masuk_sekolah', 'jam_batas_belum_absen')",
+    );
+    expect(Object.fromEntries(lain.map((r: any) => [r.kunci, r.nilai]))).toEqual({
+      jam_masuk_sekolah: '07:00', jam_batas_belum_absen: '08:00',
+    });
+
+    // Field tampil di form dengan label + contoh format.
+    const halaman = await app.handle(new Request('http://localhost/admin/pengaturan', {
+      headers: { Cookie: adminCookie },
+    }));
+    const teks = await halaman.text();
+    expect(teks).toContain('name="tanggal_libur"');
+    expect(teks).toContain('Tanggal libur sekolah');
+    expect(teks).toContain('2026-12-24 s.d. 2027-01-02');
+    expect(teks).toContain('Minggu selalu libur');
+
+    await aturTanggalLibur('');
   });
 });
