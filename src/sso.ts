@@ -42,6 +42,13 @@ export function peranLokalDariRoles(roles: string[]): PeranLokal[] {
   for (const r of roles) {
     if (r === 'admin' || r === 'superadmin') hasil.add('ADMIN');
     else if (r === 'guru') hasil.add('GURU');
+    // Pengawas/kepala sekolah murni masuk sebagai guru HANYA
+    // LIHAT (1.17.5, keputusan Pak Gun 23 Des 2026): sebelumnya
+    // tidak memetakan ke peran lokal mana pun, jadi login SSO-nya
+    // masuk antrean Tautan SSO yang tidak bisa ditautkan admin
+    // (tidak ada kandidat peran yang cocok). Pembatasan
+    // hanya-lihatnya di hanyaLihatDariRoles() di bawah.
+    else if (r === 'pengawas' || r === 'kepala_sekolah') hasil.add('GURU');
     else if (r === 'murid') hasil.add('MURID');
     else if (r === 'ortu') hasil.add('ORTU');
     // Peran lain tidak memberi peran lokal apa pun. app_admin pun
@@ -50,6 +57,21 @@ export function peranLokalDariRoles(roles: string[]): PeranLokal[] {
     // titipan itu tiba di sini sebagai admin biasa.
   }
   return [...hasil];
+}
+
+/**
+ * Akun hanya-lihat (1.17.5, keputusan Pak Gun 23 Des 2026):
+ * pengawas/kepala sekolah MURNI — punya peran pengawas dan/atau
+ * kepala_sekolah, tetapi TIDAK punya guru/admin/superadmin/
+ * app_admin — masuk sebagai guru yang hanya boleh melihat semua
+ * kelas; mutasi apa pun ditolak server. Guru yang merangkap
+ * pengawas/kepala sekolah tetap guru penuh.
+ */
+export function hanyaLihatDariRoles(roles: string[]): boolean {
+  const pengawas = roles.includes('pengawas') || roles.includes('kepala_sekolah');
+  const penuh = roles.some((r) =>
+    r === 'guru' || r === 'admin' || r === 'superadmin' || r === 'app_admin');
+  return pengawas && !penuh;
 }
 
 export function peranCocok(peranLokal: string, roles: string[]): boolean {
@@ -68,7 +90,13 @@ export function peranCocok(peranLokal: string, roles: string[]): boolean {
 export function peranSelarasTertaut(peranLokal: string, roles: string[]): PeranLokal | null {
   const adminPusat = roles.includes('admin') || roles.includes('superadmin');
   if (peranLokal === 'GURU' && adminPusat) return 'ADMIN';
-  if (peranLokal === 'ADMIN' && !adminPusat && roles.includes('guru')) return 'GURU';
+  // Turun ADMIN->GURU juga bila yang tersisa hanya pengawas/kepala
+  // sekolah murni (1.17.5): ia lanjut sebagai guru hanya-lihat,
+  // bukan mempertahankan ADMIN lokalnya.
+  if (peranLokal === 'ADMIN' && !adminPusat &&
+    (roles.includes('guru') || roles.includes('pengawas') || roles.includes('kepala_sekolah'))) {
+    return 'GURU';
+  }
   return null;
 }
 
@@ -78,6 +106,7 @@ export interface PenggunaLokalSso {
   peran: string;
   aktif: number;
   gezylogin_sub?: string | null;
+  hanya_lihat?: number;
 }
 
 export type KeputusanSso =

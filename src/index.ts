@@ -2,13 +2,15 @@ import { Elysia, t } from 'elysia';
 import { pool, q, q1, getSetting, todayStr, tanggalStr, esc, namaHari, hariIni, hariDariTanggal, type Row } from './db';
 import {
   hashPassword, verifyPassword, createSession, destroySession, userFromToken,
-  logAktivitas, isPiketOnDuty, sha256, type User,
+  logAktivitas, isPiketOnDuty, isHanyaLihat, mutasiDitolakHanyaLihat,
+  PESAN_HANYA_LIHAT, sha256, type User,
 } from './auth';
 import { newQrToken, tokenHash, qrDataUrl } from './qr';
 import { layout, loginPage, dashboardPage, fieldSandi } from './views';
 import {
   ssoConfig, authorizeUrl, newSsoState, newCodeVerifier, pkceChallenge,
   stateCocok, parseUserinfo, decideSsoLink, peranCocok, peranSelarasTertaut,
+  hanyaLihatDariRoles,
 } from './sso';
 import {
   directoryConfig, syncConfigured, startSync, listSyncRuns, getRunningRun,
@@ -276,7 +278,9 @@ function tombolWaHtml(opts: {
 /** Ringkasan Perlu Dihubungi untuk Beranda (piket/admin: semua; wali: kelasnya). */
 async function ringkasanPerluDihubungi(u: User, tanggal: string, menit: number) {
   const jamBatas = await jamBatasBelumAbsen();
-  const piket = await isPiketOnDuty(u, tanggal);
+  // Guru hanya-lihat melihat semua kelas seperti piket/admin
+  // (1.17.5), tanpa hak menghubungi WA.
+  const piket = (await isPiketOnDuty(u, tanggal)) || isHanyaLihat(u);
   let waliId: number | undefined;
   if (!piket) {
     if (u.peran !== 'GURU') return null;
@@ -573,6 +577,25 @@ const app = new Elysia()
     const token = (cookie as any)?.sesi?.value as string | undefined;
     return { user: await userFromToken(token) };
   })
+  // Gerbang mutasi guru hanya-lihat (1.17.5, pengawas/kepala
+  // sekolah murni): satu titik untuk SEMUA rute — scan, koreksi
+  // S/I/A, kartu, izin pulang, kelola admin, sinkronisasi — bukan
+  // per-handler yang mudah terlewat. Pengecualian hanya keluar +
+  // ganti kata sandi sendiri; GET /wa/hubungi ikut ditolak karena
+  // mencatat "sudah dihubungi" (lihat mutasiDitolakHanyaLihat).
+  .onBeforeHandle(({ user, request }) => {
+    if (!isHanyaLihat(user)) return;
+    const path = new URL(request.url).pathname;
+    if (!mutasiDitolakHanyaLihat(request.method, path)) return;
+    if (path.startsWith('/api/')) return errJson(PESAN_HANYA_LIHAT, 403);
+    const body = `<div class="card" style="max-width:520px;margin:40px auto"><h1>Hanya lihat</h1>
+    <p>${esc(PESAN_HANYA_LIHAT)}</p>
+    <p style="margin-top:16px"><a class="btn" href="/">Kembali ke Beranda</a></p></div>`;
+    return new Response(layout('Hanya lihat', user, body), {
+      status: 403,
+      headers: { 'Content-Type': 'text/html; charset=utf-8' },
+    });
+  })
   .onError(({ error, set }) => {
     if ((error as any).code === 'NOT_FOUND') {
       set.status = 404;
@@ -856,6 +879,21 @@ app.get('/auth/callback', async ({ query, cookie, set }) => {
       u.peran = peranBaru;
     }
   }
+  // Flag hanya-lihat mengikuti peran pusat setiap login SSO
+  // (1.17.5): pengawas/kepala sekolah murni = guru hanya-lihat;
+  // begitu ia diberi peran guru/admin di pusat, flag lepas pada
+  // login berikutnya (sinkronisasi juga mengikutinya). Hanya akun
+  // GURU; peran lokal lain tidak disentuh.
+  if (u.peran === 'GURU') {
+    const hanyaLihat = hanyaLihatDariRoles(identitas.roles) ? 1 : 0;
+    if (Number(u.hanya_lihat ?? 0) !== hanyaLihat) {
+      await q('UPDATE users SET hanya_lihat = ? WHERE id = ?', [hanyaLihat, u.id]);
+      await logAktivitas(u.id, 'hanya_lihat_sso', 'users', u.id, null, {
+        username: identitas.username, hanyaLihat, roles: identitas.roles,
+      });
+      u.hanya_lihat = hanyaLihat;
+    }
+  }
   const token = await createSession(u.id);
   await q('UPDATE users SET terakhir_login = NOW() WHERE id = ?', [u.id]);
   await logAktivitas(u.id, 'login_sso', 'users', u.id, null, { username: identitas.username });
@@ -947,7 +985,8 @@ app.get('/api/sesi/:id/kehadiran', async ({ user, params }) => {
   // ikut muncul. Sesi tanggal lampau (1.17.0) hanya dibaca apa
   // adanya — membuka riwayat tidak menulis baris BELUM_ABSEN baru
   // untuk roster terkini yang mungkin sudah pindah kelas.
-  if (!sesi.jadwal_id && sesi.kelas_id && tanggalStr(sesi.tanggal) >= todayStr()) {
+  if (!sesi.jadwal_id && sesi.kelas_id && tanggalStr(sesi.tanggal) >= todayStr()
+    && !isHanyaLihat(u)) {
     await pastikanBarisKehadiran(Number(sesi.id), Number(sesi.kelas_id));
   }
   const rows = await q<Row>(
@@ -961,7 +1000,11 @@ app.get('/api/belum-absen', async ({ user, query }) => {
   const u = needLogin(user);
   const tanggal = (query as any).tanggal || todayStr();
   if (!tanggalValid(tanggal)) return errJson('Tanggal tidak valid', 422);
-  if (!(await isPiketOnDuty(u, tanggal))) return errJson('Hanya guru piket bertugas atau admin', 403);
+  // Guru hanya-lihat boleh melihat daftar Belum Absen semua kelas
+  // (1.17.5); yang lain tetap piket bertugas/admin.
+  if (!(await isPiketOnDuty(u, tanggal)) && !isHanyaLihat(u)) {
+    return errJson('Hanya guru piket bertugas atau admin', 403);
+  }
   // Hari ini/mendatang: semua murid aktif yang belum berstatus
   // akhir hari itu, termasuk yang sesinya belum dibuka sama sekali.
   // Tanggal lampau (1.17.0): hanya baris BELUM_ABSEN yang benar-
@@ -1346,6 +1389,15 @@ app.get('/', async ({ user, set }) => {
       menitWib: sekarangWib.menit,
     });
     data.piketCadangan = u.peran === 'ADMIN';
+    data.hanyaLihat = isHanyaLihat(u);
+    if (data.hanyaLihat && data.sapaan) {
+      // Bukan "belum terjadwal piket": memang hanya lihat (1.17.5).
+      data.sapaan = {
+        ...data.sapaan,
+        statusPiket: 'Anda masuk sebagai pengawas/kepala sekolah — hanya lihat semua kelas.',
+        piketHariIni: false,
+      };
+    }
     const { perKelas, total } = await ringkasanHarian(tanggal);
     data.ringkasan = total;
     // Label periode aktif untuk kartu dasbor (1.17.4): semester/
@@ -1375,9 +1427,10 @@ app.get('/', async ({ user, set }) => {
       const idWali = new Set(kelasWali.map((k: any) => Number(k.id)));
       data.kelasWali = perKelas.filter((r) => idWali.has(r.kelas_id));
     }
-    // Izin pulang (1.6.0): ringkasan hari ini untuk piket/admin;
-    // wali kelas melihat izin murid kelasnya + yang belum diketahui.
-    if (data.piketHariIni) {
+    // Izin pulang (1.6.0): ringkasan hari ini untuk piket/admin
+    // (+ guru hanya-lihat, 1.17.5); wali kelas melihat izin murid
+    // kelasnya + yang belum diketahui.
+    if (data.piketHariIni || data.hanyaLihat) {
       // Label kelas izin dari snapshot kelas_id saat izin dicatat
       // (1.17.0), bukan kelas murid hari ini.
       data.izinHariIni = (await q<Row>(
@@ -1446,6 +1499,14 @@ app.get('/scan', async ({ user, set }) => {
   if (u.peran !== 'GURU' && u.peran !== 'ADMIN') {
     set.status = 403;
     return 'Hanya guru yang memindai';
+  }
+  if (isHanyaLihat(u)) {
+    const body = `<div class="card"><h1>Scan QR</h1>
+    <p>${esc(PESAN_HANYA_LIHAT)}</p>
+    <p><a class="btn" href="/absensi">Lihat Absensi Siswa</a></p></div>`;
+    return new Response(layout('Scan QR', u, body), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8' },
+    });
   }
   const { jamMasuk, batas } = await pengaturanAbsensi();
   const body = `<div class="card"><h1>Scan QR</h1>
@@ -1524,7 +1585,11 @@ app.get('/absensi', async ({ user, query, set }) => {
       // membuat sesi/baris BELUM_ABSEN dari roster terkini.
       let sesiId: number;
       let kelas: Row;
-      if (lampau) {
+      // Guru hanya-lihat tidak membuka sesi/menulis baris
+      // BELUM_ABSEN (1.17.5): sesi yang sudah ada dibaca apa
+      // adanya seperti tanggal lampau, walau tanggalnya hari ini.
+      const bacaSaja = lampau || isHanyaLihat(u);
+      if (bacaSaja) {
         const kelasRow = await q1<Row>('SELECT * FROM kelas WHERE id = ?', [kelasId]);
         if (!kelasRow) throw new Error('KELAS_TIDAK_DITEMUKAN');
         kelas = kelasRow;
@@ -1619,12 +1684,17 @@ app.get('/absensi', async ({ user, query, set }) => {
         ${tersimpan}
         ${lampau ? `<p class="muted">${sesiId
           ? 'Tanggal lampau: daftar ini roster sesi saat kejadian. Membuka halaman ini tidak menambah baris kehadiran baru; koreksi tetap bisa oleh guru piket bertugas tanggal itu atau admin.'
-          : 'Tanggal lampau: kelas ini tidak punya sesi harian pada tanggal itu, jadi tidak ada roster yang ditampilkan. Membuka tanggal lampau tidak membuat sesi atau baris Belum Absen dari roster hari ini.'}</p>` : ''}
+          : 'Tanggal lampau: kelas ini tidak punya sesi harian pada tanggal itu, jadi tidak ada roster yang ditampilkan. Membuka tanggal lampau tidak membuat sesi atau baris Belum Absen dari roster hari ini.'}</p>`
+          : isHanyaLihat(u) && !sesiId
+            ? '<p class="muted">Kelas ini belum punya sesi absensi pada tanggal itu (belum ada scan/absensi manual), jadi daftar muridnya belum tampil. Ringkasan semua kelas tetap bisa dilihat sesudah menutup halaman ini.</p>'
+            : ''}
         ${hitungKelas ? `<p class="muted">${hitungKelas.belum} belum absen · ${hitungKelas.hadir + hitungKelas.terlambat} hadir · ${hitungKelas.sakit} sakit · ${hitungKelas.izin} izin · ${hitungKelas.alpa} alpa, dari ${hitungKelas.total} ${lampau ? 'murid tercatat di sesi tanggal itu' : 'murid aktif'}.</p>` : ''}
         <nav class="subnav" aria-label="Filter murid">${tautanFilter('semua', 'Semua murid', totalKelas)}${tautanFilter('belum', 'Belum absen', belumKelas)}${tautanFilter('tercatat', 'Sudah tercatat', totalKelas - belumKelas)}</nav>
         ${bolehKoreksi
           ? `<p class="muted">Anda guru piket bertugas tanggal ini (atau admin). Tandai <b>H</b> Hadir / <b>S</b> Sakit / <b>I</b> Izin / <b>A</b> Alpa per murid, lalu Simpan sekali untuk sekelas. Murid yang masih Belum Absen tampil terpilih <b>H</b> sebagai bawaan tampilan — <b>belum tersimpan</b> sampai Anda menekan Simpan; ubah dulu yang Sakit/Izin/Alpa. Hasil scan (QR) tampil apa adanya, Terlambat tetap Terlambat.</p>`
-          : '<p style="color:var(--warn)">Anda bukan guru piket bertugas tanggal ini — halaman ini lihat saja. Absensi manual dan status akhir hanya oleh guru piket bertugas atau admin. Memindai kartu tetap boleh dari menu Scan.</p>'}
+          : isHanyaLihat(u)
+            ? `<p style="color:var(--warn)">${esc(PESAN_HANYA_LIHAT)}</p>`
+            : '<p style="color:var(--warn)">Anda bukan guru piket bertugas tanggal ini — halaman ini lihat saja. Absensi manual dan status akhir hanya oleh guru piket bertugas atau admin. Memindai kartu tetap boleh dari menu Scan.</p>'}
         <div>${baris || '<p class="muted">Tidak ada murid pada filter ini.</p>'}</div>
         </div>
         <div class="absen-bar bawah">
@@ -1764,11 +1834,15 @@ app.get('/kartu', async ({ user, query }) => {
       `SELECT m.*, k.status AS kartu_status FROM murid m LEFT JOIN kartu_qr k ON k.murid_id = m.id AND k.status = 'AKTIF' WHERE m.kelas_id = ? ORDER BY m.nama`,
       [kelasId],
     );
-    isi = `<table><tr><th>Murid</th><th>Kartu</th><th>Aksi</th></tr>` + rows.map((r: any) => `<tr><td>${esc(r.nama)}<br><span class="muted">${esc(r.nis)}</span></td>
+    // Guru hanya-lihat melihat status kartu saja (1.17.5):
+    // terbitkan/cabut/cetak kartu bukan wewenangnya.
+    const hanyaLihat = isHanyaLihat(u);
+    isi = (hanyaLihat ? `<p class="muted">${esc(PESAN_HANYA_LIHAT)}</p>` : '')
+      + `<table><tr><th>Murid</th><th>Kartu</th>${hanyaLihat ? '' : '<th>Aksi</th>'}</tr>` + rows.map((r: any) => `<tr><td>${esc(r.nama)}<br><span class="muted">${esc(r.nis)}</span></td>
     <td>${r.kartu_status ? '<span class="pill ok">AKTIF</span>' : '<span class="pill">Belum diterbitkan</span>'}</td>
-    <td><form method="post" action="/kartu/terbitkan" style="display:inline"><input type="hidden" name="muridId" value="${r.id}"><button class="btn ghost" style="min-height:36px;padding:6px 12px">Terbitkan</button></form>
-    <form method="post" action="/kartu/cabut" style="display:inline"><input type="hidden" name="muridId" value="${r.id}"><button class="btn danger" style="min-height:36px;padding:6px 12px">Cabut</button></form></td></tr>`).join('') +
-    `</table><p><a class="btn" href="/kartu/cetak?kelasId=${kelasId}">Cetak Kartu Kelas Ini (PDF)</a></p>`;
+    ${hanyaLihat ? '' : `<td><form method="post" action="/kartu/terbitkan" style="display:inline"><input type="hidden" name="muridId" value="${r.id}"><button class="btn ghost" style="min-height:36px;padding:6px 12px">Terbitkan</button></form>
+    <form method="post" action="/kartu/cabut" style="display:inline"><input type="hidden" name="muridId" value="${r.id}"><button class="btn danger" style="min-height:36px;padding:6px 12px">Cabut</button></form></td>`}</tr>`).join('') +
+    `</table>${hanyaLihat ? '' : `<p><a class="btn" href="/kartu/cetak?kelasId=${kelasId}">Cetak Kartu Kelas Ini (PDF)</a></p>`}`;
   }
   const body = `<h1>Kartu QR</h1><div class="card"><form method="get" action="/kartu"><label>Kelas</label>
   <select name="kelasId" onchange="this.form.submit()">${kelas.map((k: any) => `<option value="${k.id}" ${k.id === kelasId ? 'selected' : ''}>${esc(labelKelas(k))}</option>`).join('')}</select></form></div>
@@ -2062,13 +2136,16 @@ function barisIzinHtml(u: User, r: Row, kembali: string, waHtml = ''): string {
       ? `<span class="pill warn">Belum diketahui wali</span> <span class="muted">${esc(r.wali_nama || '')}</span>`
       : '<span class="pill">Kelas belum ada wali</span>';
   const bolehDiketahui = !batal && !r.wali_diketahui_at && r.wali_kelas_id &&
+    !isHanyaLihat(u) &&
     (u.peran === 'ADMIN' || Number(r.wali_kelas_id) === u.id);
   const tombolDiketahui = bolehDiketahui
     ? `<form method="post" action="/izin-pulang/${r.id}/diketahui" style="display:inline">
        <input type="hidden" name="kembali" value="${esc(kembali)}">
        <button class="btn ok" style="min-height:36px;padding:6px 12px">Sudah mengetahui</button></form>`
     : '';
-  const aksi = batal ? '' : `
+  // Guru hanya-lihat: cetak surat saja, tanpa Edit/Batalkan (1.17.5).
+  const aksi = batal ? '' : isHanyaLihat(u) ? `
+    <a class="btn ghost" style="min-height:36px;padding:6px 12px" href="/izin-pulang/${r.id}/cetak">Cetak surat</a>` : `
     <a class="btn ghost" style="min-height:36px;padding:6px 12px" href="/izin-pulang/${r.id}/cetak">Cetak surat</a>
     <a class="btn ghost" style="min-height:36px;padding:6px 12px" href="/izin-pulang/${r.id}/edit">Edit</a>
     <details style="display:inline-block;vertical-align:top"><summary class="btn danger" style="min-height:36px;padding:6px 12px">Batalkan</summary>
@@ -2099,6 +2176,8 @@ function barisIzinHtml(u: User, r: Row, kembali: string, waHtml = ''): string {
  */
 async function waIzinPerIzin(u: User, daftarIzin: Row[]): Promise<Map<number, string>> {
   const hasil = new Map<number, string>();
+  // Guru hanya-lihat tidak menghubungi WA (1.17.5): tanpa tombol.
+  if (isHanyaLihat(u)) return hasil;
   const aktif = daftarIzin.filter((r: any) => r.status !== 'DIBATALKAN');
   if (!aktif.length) return hasil;
   const kontak = await kontakOrtuPerMurid([...new Set(aktif.map((r: any) => Number(r.murid_id)))]);
@@ -2241,7 +2320,9 @@ app.get('/izin-pulang', async ({ user, query }) => {
   dicatat guru piket dan diketahui wali kelas.</p>
   ${pesan ? `<div class="card"><p style="color:var(--ok)">${esc(pesan)}</p></div>` : ''}
   ${kartuWali}
-  ${formBuat}
+  ${isHanyaLihat(u)
+    ? `<div class="card"><p class="muted">${esc(PESAN_HANYA_LIHAT)}</p></div>`
+    : formBuat}
   <div class="card"><h2>Daftar izin ${esc(tanggalIndonesia(tanggal))}</h2>
   <form method="get" action="/izin-pulang"><div class="row">
   <div><label>Tanggal</label><input type="date" name="tanggal" value="${esc(tanggal)}"></div>
@@ -2498,7 +2579,10 @@ app.get('/perlu-dihubungi', async ({ user, query }) => {
   const sekarang = wibDariDate(new Date());
   const tanggal = sekarang.tanggal;
   const jamBatas = await jamBatasBelumAbsen();
-  const piket = await isPiketOnDuty(u, tanggal);
+  // Guru hanya-lihat melihat daftar semua kelas (1.17.5) tanpa
+  // tombol WA; piket/admin seperti semula.
+  const hanyaLihat = isHanyaLihat(u);
+  const piket = (await isPiketOnDuty(u, tanggal)) || hanyaLihat;
   const kelasWali = u.peran === 'GURU'
     ? await q<Row>('SELECT id, nama, tahun_ajaran, semester FROM kelas WHERE wali_kelas_id = ? ORDER BY nama, tahun_ajaran, semester', [u.id])
     : [];
@@ -2546,18 +2630,22 @@ app.get('/perlu-dihubungi', async ({ user, query }) => {
     return `<div class="murid-absen"><div class="identitas">
     <b>${esc(s.murid_nama)}</b> ${pill}${sudahDihubungiHtml(logMurid)}<br>
     <span class="muted">NIS ${esc(s.nis)} · Kelas ${esc(labelKelas({ nama: s.kelas_nama, tahun_ajaran: s.tahun_ajaran, semester: s.semester }))}${s.jam_hadir ? ' · tiba ' + esc(String(s.jam_hadir).slice(0, 5)) : ''}</span>
-    ${tombolWaHtml({
-      muridId: Number(s.murid_id), jenis: s.status as JenisHubungi,
-      ortu: kontak.get(Number(s.murid_id)) ?? [],
-      muridPhone: s.murid_phone, tampilkanMurid: true,
-    })}
+    ${hanyaLihat
+      ? '<br><span class="muted">Hanya lihat — menghubungi WA dilakukan guru piket bertugas/wali kelas.</span>'
+      : tombolWaHtml({
+        muridId: Number(s.murid_id), jenis: s.status as JenisHubungi,
+        ortu: kontak.get(Number(s.murid_id)) ?? [],
+        muridPhone: s.murid_phone, tampilkanMurid: true,
+      })}
     </div></div>`;
   }).join('');
 
   const body = `<h1>Perlu Dihubungi</h1>
   <p class="muted">${esc(tanggalIndonesia(tanggal))} · ${lingkupWali
     ? 'murid kelas yang Anda walikan'
-    : 'semua kelas (Anda guru piket bertugas hari ini atau admin)'}.
+    : hanyaLihat
+      ? 'semua kelas (Anda pengawas/kepala sekolah — hanya lihat)'
+      : 'semua kelas (Anda guru piket bertugas hari ini atau admin)'}.
   Kirim WA <b>per murid</b> ke orang tua (atau murid) dengan teks siap kirim — bukan kirim massal.
   Nomor HP berasal dari GezyLogin pusat; bila tertulis "nomor belum ada di pusat", isi nomornya
   di GezyLogin lalu jalankan Admin → Sinkronisasi. Menekan tombol WA mencatat "sudah dihubungi"
@@ -2908,8 +2996,9 @@ async function halamanJadwalPiket(
   u: User,
   opts: { pesan?: string; galat?: string; laporan?: LaporanImpor } = {},
 ): Promise<Response> {
+  // Guru hanya-lihat tidak dijadwalkan piket (1.17.5).
   const guru = await q<Row>(
-    "SELECT id, username, nama FROM users WHERE peran = 'GURU' AND aktif = 1 ORDER BY nama",
+    "SELECT id, username, nama FROM users WHERE peran = 'GURU' AND aktif = 1 AND hanya_lihat = 0 ORDER BY nama",
   );
   const piket = await q<Row>(
     'SELECT jp.*, u.nama AS guru_nama, u.username AS guru_username FROM jadwal_piket jp JOIN users u ON u.id = jp.guru_id ORDER BY jp.hari ASC, u.nama ASC',
@@ -2997,7 +3086,7 @@ async function halamanPengguna(
   u: User,
   opts: { pesan?: string; galat?: string; laporan?: LaporanImpor } = {},
 ): Promise<Response> {
-  const users = await q<Row>('SELECT id, username, nama, peran, aktif, phone, gezylogin_sub FROM users ORDER BY peran, nama');
+  const users = await q<Row>('SELECT id, username, nama, peran, aktif, phone, gezylogin_sub, hanya_lihat FROM users ORDER BY peran, nama');
   const perPeran = ['ADMIN', 'GURU', 'MURID', 'ORTU']
     .map((p) => `${p} ${users.filter((x: any) => x.peran === p).length}`)
     .join(' · ');
@@ -3022,7 +3111,7 @@ async function halamanPengguna(
   <button class="btn" style="margin-top:10px">Impor Murid</button></form></div>` : ''}
   <div class="card"><h2>Pengguna (${users.length})</h2><p class="muted">${esc(perPeran)}</p>
   <p class="muted">Nomor HP tampil tersamar dan berasal dari GezyLogin pusat lewat Sinkronisasi (untuk WA Perlu Dihubungi); betulkan nomornya di pusat, bukan di sini. Pengguna bertanda <b>Tertaut pusat</b> datanya ditimpa sinkronisasi berikutnya bila diubah lokal; akun pusatnya tampil sebagai <b>akun pusat #…</b> supaya bisa dicocokkan dengan pesan Baris Gagal sinkronisasi. Tautan yang salah (Baris Gagal &quot;sudah tertaut ke akun GezyLogin lain&quot;) dibetulkan dengan tombol <b>Lepas tautan</b> pada barisnya — sesi pengguna itu dicabut, lalu sinkronkan lagi. Melepas tautan diri sendiri mencabut sesi Anda juga.</p>
-  <div class="tabel-gulir"><table><tr><th>Pengguna</th><th>Status</th><th>Aksi</th></tr>${users.map((x: any) => `<tr><td>${esc(x.nama)}${x.gezylogin_sub ? ' <span class="pill">Tertaut pusat</span>' : ''}<br><span class="muted">${esc(x.username)} · ${esc(x.peran)}${x.gezylogin_sub ? ` · akun pusat #${esc(x.gezylogin_sub)}` : ''} · ${x.phone ? 'HP ' + esc(samarkanNomor(x.phone)) : 'HP belum ada di pusat'}</span></td><td>${x.aktif ? 'Aktif' : 'Nonaktif'}</td>
+  <div class="tabel-gulir"><table><tr><th>Pengguna</th><th>Status</th><th>Aksi</th></tr>${users.map((x: any) => `<tr><td>${esc(x.nama)}${x.gezylogin_sub ? ' <span class="pill">Tertaut pusat</span>' : ''}${Number(x.hanya_lihat ?? 0) ? ' <span class="pill warn">Hanya lihat</span>' : ''}<br><span class="muted">${esc(x.username)} · ${esc(x.peran)}${x.gezylogin_sub ? ` · akun pusat #${esc(x.gezylogin_sub)}` : ''} · ${x.phone ? 'HP ' + esc(samarkanNomor(x.phone)) : 'HP belum ada di pusat'}</span></td><td>${x.aktif ? 'Aktif' : 'Nonaktif'}</td>
   <td><div class="aksi-baris"><a class="btn ghost" href="/admin/pengguna/${x.id}/ubah">${kelolaAktif ? 'Ubah' : 'Darurat'}</a>${formLepasTautan(x, 'pengguna')}</div></td></tr>`).join('')}</table></div></div>${skripLepasTautan()}`;
   return adminHalaman('Pengguna', u, 'pengguna', isi);
 }

@@ -102,6 +102,13 @@ describe('peranStafDariRoles', () => {
     expect(peranStafDariRoles(['app_admin'])).toBeNull();
     expect(peranStafDariRoles([])).toBeNull();
   });
+  test('pengawas/kepala sekolah murni -> GURU hanya-lihat (1.17.5)', () => {
+    expect(peranStafDariRoles(['pengawas'])).toBe('GURU');
+    expect(peranStafDariRoles(['kepala_sekolah'])).toBe('GURU');
+    expect(peranStafDariRoles(['pengawas', 'guru'])).toBe('GURU');
+    expect(peranStafDariRoles(['tu'])).toBeNull();
+    expect(peranStafDariRoles(['staff'])).toBeNull();
+  });
 });
 
 describe('directoryConfig', () => {

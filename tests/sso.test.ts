@@ -2,6 +2,7 @@ import { describe, test, expect } from 'bun:test';
 import {
   ssoConfig, authorizeUrl, pkceChallenge, newCodeVerifier, newSsoState,
   stateCocok, parseUserinfo, peranLokalDariRoles, peranCocok, decideSsoLink, peranSelarasTertaut,
+  hanyaLihatDariRoles,
   type PenggunaLokalSso,
 } from '../src/sso';
 
@@ -24,6 +25,21 @@ describe('pemetaan peran GezyLogin -> muse-piket', () => {
     expect(peranLokalDariRoles(['ortu'])).toEqual(['ORTU']);
     expect(peranLokalDariRoles(['app_admin'])).toEqual([]);
     expect(peranLokalDariRoles([])).toEqual([]);
+  });
+  test('pengawas/kepala sekolah murni menjadi GURU hanya-lihat (1.17.5)', () => {
+    expect(peranLokalDariRoles(['pengawas'])).toEqual(['GURU']);
+    expect(peranLokalDariRoles(['kepala_sekolah'])).toEqual(['GURU']);
+    expect(peranLokalDariRoles(['pengawas', 'kepala_sekolah'])).toEqual(['GURU']);
+    expect(hanyaLihatDariRoles(['pengawas'])).toBe(true);
+    expect(hanyaLihatDariRoles(['kepala_sekolah'])).toBe(true);
+    expect(hanyaLihatDariRoles(['pengawas', 'kepala_sekolah'])).toBe(true);
+    // Merangkap guru/admin/app_admin = penuh, bukan hanya-lihat.
+    expect(hanyaLihatDariRoles(['pengawas', 'guru'])).toBe(false);
+    expect(hanyaLihatDariRoles(['kepala_sekolah', 'guru'])).toBe(false);
+    expect(hanyaLihatDariRoles(['pengawas', 'admin'])).toBe(false);
+    expect(hanyaLihatDariRoles(['pengawas', 'app_admin'])).toBe(false);
+    expect(hanyaLihatDariRoles(['guru'])).toBe(false);
+    expect(hanyaLihatDariRoles([])).toBe(false);
   });
   test('peranCocok memeriksa peran lokal ada di hasil pemetaan', () => {
     expect(peranCocok('ADMIN', ['superadmin'])).toBe(true);
@@ -156,6 +172,10 @@ describe('peranSelarasTertaut', () => {
     expect(peranSelarasTertaut('ADMIN', ['guru', 'admin'])).toBeNull();
     expect(peranSelarasTertaut('GURU', ['guru'])).toBeNull();
     expect(peranSelarasTertaut('ADMIN', ['app_admin'])).toBeNull(); // tanpa guru: bukan turun diam-diam
+    // Admin yang lingkupnya dicabut dan tersisa pengawas murni
+    // turun jadi GURU hanya-lihat (1.17.5).
+    expect(peranSelarasTertaut('ADMIN', ['pengawas'])).toBe('GURU');
+    expect(peranSelarasTertaut('ADMIN', ['kepala_sekolah'])).toBe('GURU');
     expect(peranSelarasTertaut('MURID', ['admin'])).toBeNull();
     expect(peranSelarasTertaut('ORTU', ['guru'])).toBeNull();
   });

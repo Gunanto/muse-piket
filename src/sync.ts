@@ -60,7 +60,7 @@
 import { randomBytes } from 'node:crypto';
 import { q, q1, type Row } from './db';
 import { hashPassword, logAktivitas } from './auth';
-import { ssoConfig, type PeranLokal } from './sso';
+import { ssoConfig, hanyaLihatDariRoles, type PeranLokal } from './sso';
 import { parseNamaSekolahPusat, parseTeksFooterPusat, parseKelolaMasterLokalPusat, terapkanNamaSekolahPusat } from './sekolah';
 
 // ---------------------------------------------------------------------------
@@ -229,6 +229,10 @@ export function normalizeClassCode(nama: string | null | undefined): string | nu
 export function peranStafDariRoles(roles: string[]): PeranLokal | null {
   if (roles.includes('admin') || roles.includes('superadmin')) return 'ADMIN';
   if (roles.includes('guru')) return 'GURU';
+  // Pengawas/kepala sekolah murni jadi guru HANYA LIHAT (1.17.5,
+  // keputusan Pak Gun 23 Des 2026) — sama persis pemetaan login
+  // SSO di src/sso.ts; flag hanya_lihat-nya diisi di upsertUser.
+  if (roles.includes('pengawas') || roles.includes('kepala_sekolah')) return 'GURU';
   return null;
 }
 
@@ -514,6 +518,10 @@ async function upsertUser(
 ): Promise<Row | null> {
   const sub = String(profile.sub);
   const aktifPusat = profile.status !== 'nonaktif';
+  // Flag hanya-lihat mengikuti peran pusat (1.17.5): hanya akun
+  // GURU dari pengawas/kepala sekolah murni. Guru merangkap
+  // pengawas, admin, murid, dan ortu selalu 0.
+  const hanyaLihat = peranTarget === 'GURU' && hanyaLihatDariRoles(profile.roles ?? []) ? 1 : 0;
   let row =
     ctx.users.find((u) => u.gezylogin_sub === sub) ??
     ctx.users.find((u) => u.username === profile.username) ??
@@ -550,14 +558,15 @@ async function upsertUser(
     }
     const id = await insertRow(
       ctx,
-      'INSERT INTO users (username, password_hash, nama, peran, aktif, harus_ganti_sandi, gezylogin_sub, phone, jenis_kelamin) VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?)',
-      [profile.username, ctx.write ? await hashSandiAcak(ctx) : 'simulasi', profile.name, peranTarget, sub, phoneDariPusat(profile, null), jenisKelaminDariPusat(profile, null)],
+      'INSERT INTO users (username, password_hash, nama, peran, aktif, harus_ganti_sandi, gezylogin_sub, phone, jenis_kelamin, hanya_lihat) VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?)',
+      [profile.username, ctx.write ? await hashSandiAcak(ctx) : 'simulasi', profile.name, peranTarget, sub, phoneDariPusat(profile, null), jenisKelaminDariPusat(profile, null), hanyaLihat],
     );
     row = {
       id, username: profile.username, nama: profile.name, peran: peranTarget,
       aktif: 1, harus_ganti_sandi: 0, gezylogin_sub: sub,
       phone: phoneDariPusat(profile, null),
       jenis_kelamin: jenisKelaminDariPusat(profile, null),
+      hanya_lihat: hanyaLihat,
     };
     ctx.users.push(row);
     ctx.matchedUserIds.add(id);
@@ -590,15 +599,16 @@ async function upsertUser(
     row.username !== usernameBaru ||
     row.peran !== peranTarget ||
     (row.phone ?? null) !== phoneBaru ||
-    (row.jenis_kelamin ?? null) !== jkBaru;
+    (row.jenis_kelamin ?? null) !== jkBaru ||
+    Number(row.hanya_lihat ?? 0) !== hanyaLihat;
   if (!berubah) {
     bump(ctx.counts, grup, 'dilewati');
     return row;
   }
   await updateRow(
     ctx,
-    'UPDATE users SET nama = ?, aktif = ?, gezylogin_sub = ?, username = ?, peran = ?, phone = ?, jenis_kelamin = ? WHERE id = ?',
-    [profile.name, aktifBaru, sub, usernameBaru, peranTarget, phoneBaru, jkBaru, row.id],
+    'UPDATE users SET nama = ?, aktif = ?, gezylogin_sub = ?, username = ?, peran = ?, phone = ?, jenis_kelamin = ?, hanya_lihat = ? WHERE id = ?',
+    [profile.name, aktifBaru, sub, usernameBaru, peranTarget, phoneBaru, jkBaru, hanyaLihat, row.id],
   );
   const wasAktif = row.aktif;
   const turunDariAdmin = row.peran === 'ADMIN' && peranTarget === 'GURU';
@@ -609,6 +619,7 @@ async function upsertUser(
   row.peran = peranTarget;
   row.phone = phoneBaru;
   row.jenis_kelamin = jkBaru;
+  row.hanya_lihat = hanyaLihat;
   // Penurunan dari ADMIN mencabut sesi lokalnya: hak admin tidak
   // boleh hidup terus di sesi lama sesudah lingkup/peran dicabut.
   if ((wasAktif && !aktifBaru) || turunDariAdmin) await revokeSessions(ctx, row.id);
@@ -859,6 +870,34 @@ async function executeSync(opts: RunSyncOpts, runId: number): Promise<SyncReport
           ...('mentor_phone' in m ? { phone: m.mentor_phone ?? null } : {}),
         });
       }
+    }
+    // Pengawas/kepala sekolah murni tidak mengajar dan tidak jadi
+    // wali, jadi tidak terlihat dari penugasan/wali/guru wali di
+    // atas; sejak 1.17.5 mereka guru hanya-lihat, jadi ikut
+    // ditarik dari /staff supaya tersinkron sebelum login
+    // pertamanya. Staf lain (tu/staff)
+    // tidak ditarik. Gagal mengambil /staff tidak menggagalkan
+    // sinkronisasi.
+    try {
+      const { staff } = await directoryGet(cfg, token, '/api/directory/staff', fetchFn);
+      for (const s of (staff ?? []) as any[]) {
+        const sub = String(s.sub);
+        if (staffFallback.has(sub)) continue;
+        const roles = Array.isArray(s.roles) ? s.roles.map(String) : [];
+        if (!roles.includes('pengawas') && !roles.includes('kepala_sekolah')) continue;
+        staffFallback.set(sub, {
+          sub, name: s.name, username: s.username, roles,
+          ...(s.status ? { status: s.status } : {}),
+          identities: s.nip ? [{ type: 'NIP', value: s.nip }] : [],
+          ...('phone' in s ? { phone: s.phone ?? null } : {}),
+          ...('jenis_kelamin' in s ? { jenis_kelamin: s.jenis_kelamin ?? null } : {}),
+        });
+      }
+    } catch {
+      errors.push({
+        entitas: 'guru', kunci: 'staff',
+        pesan: 'Daftar staf pusat tidak bisa diambil; pengawas/kepala sekolah mungkin belum tersinkron pada putaran ini.',
+      });
     }
     const staffProfiles = await fetchProfiles(
       cfg, token, fetchFn, [...staffFallback.keys()], 'guru', errors, staffFallback,

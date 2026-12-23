@@ -6,7 +6,7 @@ import { namaSekolahTampil, teksFooterTampil } from './sekolah';
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.17.4';
+export const APP_VERSION = '1.17.5';
 
 export const CSS = `
 :root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
@@ -203,8 +203,12 @@ function menuUntuk(user: Row | null): MenuItem[] {
   if (!user) return [];
   const m: MenuItem[] = [{ kunci: 'beranda', label: 'Beranda', href: '/' }];
   if (user.peran === 'GURU' || user.peran === 'ADMIN') {
+    // Guru hanya-lihat (pengawas/kepala sekolah murni, 1.17.5)
+    // tidak memindai: menu Scan disembunyikan.
+    if (!Number(user.hanya_lihat ?? 0)) {
+      m.push({ kunci: 'scan', label: 'Scan', href: '/scan' });
+    }
     m.push(
-      { kunci: 'scan', label: 'Scan', href: '/scan' },
       { kunci: 'absensi', label: 'Absensi Siswa', href: '/absensi' },
       { kunci: 'izin-pulang', label: 'Izin Pulang', href: '/izin-pulang' },
       { kunci: 'perlu-dihubungi', label: 'Perlu Dihubungi', href: '/perlu-dihubungi' },
@@ -249,7 +253,7 @@ export function layout(title: string, user: Row | null, body: string, extra = ''
     <nav class="side-nav">${menu.map((m) => tautan(m, 'side-link', true)).join('')}</nav>
     <div class="side-bottom">
       <div class="side-user"><span class="avatar">${esc((user.nama || '?').trim().charAt(0).toUpperCase())}</span>
-      <span><span class="nama">${esc(user.nama)}</span><br><span class="peran">${esc(user.peran)}</span></span>
+      <span><span class="nama">${esc(user.nama)}</span><br><span class="peran">${esc(user.peran)}${Number(user.hanya_lihat ?? 0) ? ' · Hanya lihat' : ''}</span></span>
       <a class="keluar" href="/logout">Keluar</a></div>
     </div></aside>`
     : '';
@@ -266,7 +270,7 @@ export function layout(title: string, user: Row | null, body: string, extra = ''
   // pernah merusak halaman.
   const portal = `${ssoConfig().baseUrl}/portal`;
   const topbar = user
-    ? `<header class="topbar"><div class="top-kiri"><span class="top-judul">${esc(title || 'GezyPiket')}</span><span class="top-logo">GezyPiket <span class="top-sekolah">· ${esc(namaSekolah)}</span></span></div>
+    ? `<header class="topbar"><div class="top-kiri"><span class="top-judul">${esc(title || 'GezyPiket')}</span><span class="top-logo">GezyPiket <span class="top-sekolah">· ${esc(namaSekolah)}</span></span>${Number(user.hanya_lihat ?? 0) ? ' <span class="pill warn">Hanya lihat</span>' : ''}</div>
     <div class="top-aplikasi"><button class="top-btn" id="aplikasiBtn" onclick="toggleAplikasi(event)" aria-label="Aplikasi" aria-haspopup="true" aria-expanded="false">${ikon('aplikasi')}</button>
     <div class="aplikasi-panel" id="aplikasiPanel" hidden><div class="aplikasi-judul">Aplikasi Gezy</div>
     <div id="aplikasiIsi"><p class="aplikasi-status">Memuat aplikasi…</p></div>
@@ -367,7 +371,9 @@ export function loginPage(pesan = '', namaSekolah = namaSekolahTampil()): string
 export function dashboardPage(user: Row, data: any): string {
   const kartu: Record<string, string> = {
     ADMIN: 'Kelola master data, pengguna, jadwal piket, dan pengaturan di menu Admin.',
-    GURU: 'Pindai kartu murid dari menu Scan — tanpa memilih jadwal; atau lihat Absensi Siswa dan Rekap.',
+    GURU: data.hanyaLihat
+      ? 'Anda pengawas/kepala sekolah: lihat kehadiran semua kelas di Absensi Siswa, Perlu Dihubungi, dan Rekap — tanpa mengubah data.'
+      : 'Pindai kartu murid dari menu Scan — tanpa memilih jadwal; atau lihat Absensi Siswa dan Rekap.',
     MURID: 'Anda hanya melihat kehadiran harian dan status kartu Anda sendiri.',
     ORTU: 'Anda hanya melihat kehadiran harian anak yang terhubung dengan akun Anda.',
   };

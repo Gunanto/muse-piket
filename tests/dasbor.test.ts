@@ -121,8 +121,8 @@ afterAll(async () => {
 });
 
 describe('kartu dasbor warna-warni (1.17.4)', () => {
-  test('versi 1.17.4', () => {
-    expect(APP_VERSION).toBe('1.17.4');
+  test('versi 1.17.5', () => {
+    expect(APP_VERSION).toBe('1.17.5');
   });
 
   test('CSS kartu gradasi teks tengah pola GezyAsko', () => {

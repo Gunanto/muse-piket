@@ -11,6 +11,31 @@ export interface User extends Row {
   harus_ganti_sandi: number;
   gezylogin_sub?: string | null;
   jenis_kelamin?: 'L' | 'P' | null;
+  // 1 = guru hanya-lihat (pengawas/kepala sekolah murni, 1.17.5).
+  hanya_lihat?: number;
+}
+
+/** Guru hanya-lihat: pengawas/kepala sekolah murni (1.17.5). */
+export function isHanyaLihat(user: User | null | undefined): boolean {
+  return !!user && user.peran === 'GURU' && Number(user.hanya_lihat ?? 0) === 1;
+}
+
+export const PESAN_HANYA_LIHAT =
+  'Akun Anda hanya lihat (pengawas/kepala sekolah): Anda boleh melihat semua kelas, ' +
+  'tetapi tidak bisa mengubah data. Absensi, koreksi, dan pencatatan dilakukan guru piket bertugas atau admin.';
+
+/**
+ * Gerbang mutasi akun hanya-lihat (1.17.5): semua permintaan
+ * non-GET ditolak, kecuali keluar dan ganti kata sandi sendiri
+ * (masuk/login tidak punya sesi pengguna). GET /wa/hubungi ikut
+ * ditolak karena endpoint itu mencatat "sudah dihubungi" sebelum
+ * mengalihkan ke wa.me — itu mutasi walau metodenya GET.
+ */
+export function mutasiDitolakHanyaLihat(method: string, path: string): boolean {
+  if (path === '/wa/hubungi') return true;
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
+  const boleh = ['/api/auth/logout', '/ganti-sandi', '/login', '/api/auth/login'];
+  return !boleh.includes(path);
 }
 
 export async function hashPassword(pw: string): Promise<string> {
@@ -89,6 +114,11 @@ export async function logAktivitas(
 export async function isPiketOnDuty(user: User, tanggal: string): Promise<boolean> {
   if (user.peran === 'ADMIN') return true;
   if (user.peran !== 'GURU') return false;
+  // Guru hanya-lihat tidak pernah piket bertugas (1.17.5), walau
+  // namanya kebetulan ada di jadwal piket: koreksi manual, izin
+  // pulang, dan WA ortu bukan wewenangnya. Cakupan LIHAT-nya
+  // dilebarkan terpisah di titik-titik tampilannya.
+  if (isHanyaLihat(user)) return false;
   const hari = hariDariTanggal(tanggal);
   const row = await q1('SELECT id FROM jadwal_piket WHERE hari = ? AND guru_id = ?', [
     hari,

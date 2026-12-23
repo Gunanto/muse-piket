@@ -1,0 +1,20 @@
+-- GezyPiket 012 — akun hanya-lihat untuk pengawas/kepala sekolah
+-- murni (1.17.5).
+--
+-- Keputusan Pak Gun 23 Des 2026: pengawas/kepala sekolah MURNI
+-- (tanpa peran guru/admin/app_admin di GezyLogin) masuk GezyPiket
+-- sebagai guru HANYA LIHAT — cakupan lihat seluas admin (semua
+-- kelas), tetapi semua mutasi ditolak server. Sebelumnya mereka
+-- tidak memetakan ke peran lokal mana pun dan login SSO-nya masuk
+-- antrean Tautan SSO yang tidak bisa ditautkan admin.
+--
+-- - users.hanya_lihat TINYINT(1) NOT NULL DEFAULT 0. 1 hanya untuk
+--   akun GURU hasil sinkronisasi/login SSO yang peran pusatnya
+--   pengawas/kepala_sekolah murni. Guru yang merangkap pengawas
+--   tetap guru penuh (0). Akun lokal manual selalu 0.
+-- - Flag diisi/diikuti dari peran pusat saat Sinkronisasi dan
+--   login SSO (src/sync.ts, src/index.ts); gerbang mutasi global
+--   di src/index.ts + src/auth.ts.
+--
+-- Idempotent: migrasi dijalankan ulang setiap `bun run migrate`.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS hanya_lihat TINYINT(1) NOT NULL DEFAULT 0;
