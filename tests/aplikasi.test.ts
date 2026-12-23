@@ -195,6 +195,25 @@ describe('header pengalih aplikasi', () => {
     expect(html).toContain('Di sini');
   });
 
+  test('panel mengikuti model GezyCBT (1.17.6): nama sekolah, kisi 3, Di sini, Portal berikon', () => {
+    const html = layout('Beranda', guru, '', '', 'SMPN 1 Punggur');
+    expect(html).toContain('class="aplikasi-sekolah">SMPN 1 Punggur</p>');
+    expect(html).not.toContain('aplikasi-judul');
+    expect(html).toContain('role="menu" aria-label="Aplikasi Gezy"');
+    expect(html).toContain('title="Aplikasi"');
+    expect(html).toContain('aria-controls="aplikasiPanel"');
+    expect(html).toContain('.aplikasi-panel{position:absolute;right:0;top:calc(100% + 8px);width:min(320px,calc(100vw - 24px))');
+    expect(html).toContain('.aplikasi-kisi{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}');
+    expect(html).toContain('min-height:76px');
+    expect(html).toContain('.aplikasi-ubin.di-sini{background:var(--accent-soft)}');
+    expect(html).toContain('.aplikasi-ikon{width:40px;height:40px;border-radius:10px;background:var(--card2)');
+    expect(html).toContain('.aplikasi-ikon img{width:28px;height:28px;object-fit:contain}');
+    expect(html).toContain("el.setAttribute('aria-current','page')");
+    expect(html).toContain("el.title='Sedang dibuka'");
+    expect(html).toContain('<span>Portal GezyLogin</span>');
+    expect(html).not.toContain('Daftar aplikasi belum tersedia.');
+  });
+
   test('target sentuh tombol header >= 44px', () => {
     const html = layout('Beranda', guru, '');
     expect(html).toContain('.top-btn{');
@@ -206,8 +225,8 @@ describe('header pengalih aplikasi', () => {
     expect(html).not.toContain('id="aplikasiBtn"');
   });
 
-  test('versi 1.17.5 di footer', () => {
-    expect(APP_VERSION).toBe('1.17.5');
-    expect(layout('Beranda', guru, '')).toContain('Versi 1.17.5');
+  test('versi 1.17.6 di footer', () => {
+    expect(APP_VERSION).toBe('1.17.6');
+    expect(layout('Beranda', guru, '')).toContain('Versi 1.17.6');
   });
 });

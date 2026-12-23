@@ -6,11 +6,11 @@ import { namaSekolahTampil, teksFooterTampil } from './sekolah';
 // baru yang terlihat pengguna (1.1.0 = SSO GezyLogin), mayor untuk
 // perubahan pemutus kompatibilitas.
 // APP_VERSION adalah satu-satunya sumber kebenaran versi (dipakai footer).
-export const APP_VERSION = '1.17.5';
+export const APP_VERSION = '1.17.6';
 
 export const CSS = `
-:root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
-[data-theme="light"]{--bg:#f4f6fb;--card:#ffffff;--card2:#eef1f8;--text:#171c2b;--muted:#5b6478;--line:#dbe1ee;--accent:#6a4dff;--accent2:#7c5cff;--ok:#16a34a;--warn:#b45309;--bad:#dc2626;--input:#ffffff}
+:root{--bg:#0b0f1a;--card:#161c2e;--card2:#1d2540;--text:#f1f3f9;--muted:#9aa3b8;--line:#2a3352;--accent:#7c5cff;--accent2:#9d8cff;--accent-soft:#241d4d;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--input:#0f1526}
+[data-theme="light"]{--bg:#f4f6fb;--card:#ffffff;--card2:#eef1f8;--text:#171c2b;--muted:#5b6478;--line:#dbe1ee;--accent:#6a4dff;--accent2:#7c5cff;--accent-soft:#ece8ff;--ok:#16a34a;--warn:#b45309;--bad:#dc2626;--input:#ffffff}
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
 a{color:var(--accent2)}button,input,select,textarea{font:inherit;color:var(--text)}
 .sidebar{display:flex;flex-direction:column;position:fixed;left:0;top:0;bottom:0;width:232px;background:var(--card);border-right:1px solid var(--line);z-index:20;padding:16px 12px}
@@ -37,20 +37,28 @@ a{color:var(--accent2)}button,input,select,textarea{font:inherit;color:var(--tex
 .top-notif{position:relative;display:flex}
 .notif-panel{position:absolute;right:0;top:calc(100% + 8px);width:260px;max-width:80vw;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;box-shadow:0 8px 24px rgba(0,0,0,.35);z-index:30}
 .notif-panel p{margin:0}
+/* Pengalih aplikasi disamakan ke model GezyCBT (1.17.6): tombol grid
+   berbingkai 44px radius 8, panel 320px radius 14, nama sekolah di
+   atas, kisi 3 kolom gap 6, ubin min 76px radius 10 tanpa bingkai,
+   ikon 40px radius 10 di atas card2 (gambar 28px contain, glyph
+   1.35rem), nama .8rem 600 satu baris ellipsis, yang sedang dibuka
+   berlatar accent-soft + 'Di sini', Portal GezyLogin berikon rumah
+   di bawah panel dipisah garis atas. */
 .top-aplikasi{position:relative;display:flex}
-.aplikasi-panel{position:absolute;right:0;top:calc(100% + 8px);width:308px;max-width:calc(100vw - 24px);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;box-shadow:0 8px 24px rgba(0,0,0,.35);z-index:30}
-.aplikasi-judul{font-size:13px;font-weight:700;color:var(--muted);margin:2px 4px 10px}
-.aplikasi-kisi{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.aplikasi-ubin{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 4px 10px;border-radius:12px;border:1px solid transparent;color:var(--text);text-decoration:none;text-align:center;min-height:44px}
-a.aplikasi-ubin:hover{background:var(--card2)}
-.aplikasi-ubin.di-sini{background:var(--card2);border-color:var(--accent)}
-.aplikasi-ikon{width:44px;height:44px;border-radius:12px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800;overflow:hidden;flex:none}
-.aplikasi-ikon img{width:100%;height:100%;object-fit:cover}
-.aplikasi-nama{font-size:13px;line-height:1.25;overflow-wrap:anywhere}
-.aplikasi-badge{font-size:11px;font-weight:700;color:var(--accent2)}
-.aplikasi-portal{display:block;margin-top:10px;padding:11px 12px;border-top:1px solid var(--line);color:var(--text);text-decoration:none;font-size:14px;text-align:center;min-height:44px}
-.aplikasi-portal:hover{background:var(--card2);border-radius:0 0 10px 10px}
-.aplikasi-status{margin:4px;color:var(--muted);font-size:14px;text-align:center;padding:10px 0}
+.aplikasi-btn{border:1px solid var(--line);border-radius:8px;background:transparent}
+.aplikasi-panel{position:absolute;right:0;top:calc(100% + 8px);width:min(320px,calc(100vw - 24px));background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;box-shadow:0 8px 24px rgba(0,0,0,.35);z-index:30;color:var(--text)}
+.aplikasi-sekolah{margin:4px 4px 10px;overflow:hidden;font-size:.875rem;font-weight:700;text-overflow:ellipsis;white-space:nowrap}
+.aplikasi-kisi{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.aplikasi-ubin{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 6px 10px;border-radius:10px;color:var(--text);text-decoration:none;text-align:center;min-height:76px}
+a.aplikasi-ubin:hover{background:var(--accent-soft)}
+.aplikasi-ubin.di-sini{background:var(--accent-soft)}
+.aplikasi-ikon{width:40px;height:40px;border-radius:10px;background:var(--card2);display:flex;align-items:center;justify-content:center;font-size:1.35rem;font-weight:700;line-height:1;flex:none}
+.aplikasi-ikon img{width:28px;height:28px;object-fit:contain}
+.aplikasi-nama{max-width:100%;overflow:hidden;font-size:.8rem;font-weight:600;line-height:1.25;text-overflow:ellipsis;white-space:nowrap}
+.aplikasi-badge{font-size:.72rem;font-weight:700;color:var(--accent2)}
+.aplikasi-portal{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;margin-top:10px;padding:10px 12px;border-top:1px solid var(--line);border-radius:0 0 10px 10px;color:var(--accent2);font-weight:700;text-decoration:none}
+.aplikasi-portal:hover{background:var(--accent-soft)}
+.aplikasi-status{margin:8px 4px;color:var(--muted);font-size:.875rem}
 .bottombar{display:none}
 .tema-mengambang{position:fixed;right:16px;bottom:16px;z-index:20;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:999px;padding:10px 14px;cursor:pointer}
 .wrap{max-width:960px;margin:0 auto;padding:16px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
@@ -167,14 +175,14 @@ const IKON: Record<string, string> = {
   anak: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   tema: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
   lonceng: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
-  aplikasi: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/>',
+  aplikasi: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
   tautan: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
   sinkronisasi: '<polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
   keluar: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
 };
 
-function ikon(nama: string): string {
-  return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IKON[nama] || ''}</svg>`;
+function ikon(nama: string, ukuran = 18, tebal = 2): string {
+  return `<svg width="${ukuran}" height="${ukuran}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${tebal}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IKON[nama] || ''}</svg>`;
 }
 
 // Ikon mata / mata coret (gaya Feather, sama seperti ikon lain).
@@ -261,7 +269,7 @@ export function layout(title: string, user: Row | null, body: string, extra = ''
   // Tanpa pengguna login (halaman login), toggle tema mengambang di pojok.
   const bottombar = user
     ? `<nav class="bottombar">${menu.map((m) => tautan(m, 'bottom-link', false)).join('')}<a class="bottom-link" href="/logout" aria-label="Keluar">${ikon('keluar')}</a></nav>`
-    : `<button class="tema-mengambang noprint tema-ikon" onclick="toggleTema()" aria-label="Ganti tema">☀️</button>`;
+    : `<button class="tema-mengambang noprint tema-ikon" onclick="toggleTema()" aria-label="Ganti tema" title="Ganti tema">☀️</button>`;
   // Topbar: di atas kolom konten (kanan sidebar di laptop, selebar layar di HP).
   // Kiri judul halaman (laptop) atau "GezyPiket" (HP); kanan pengalih
   // aplikasi (1.9.0) + ikon tema + lonceng. Panel aplikasi dimuat
@@ -271,11 +279,11 @@ export function layout(title: string, user: Row | null, body: string, extra = ''
   const portal = `${ssoConfig().baseUrl}/portal`;
   const topbar = user
     ? `<header class="topbar"><div class="top-kiri"><span class="top-judul">${esc(title || 'GezyPiket')}</span><span class="top-logo">GezyPiket <span class="top-sekolah">· ${esc(namaSekolah)}</span></span>${Number(user.hanya_lihat ?? 0) ? ' <span class="pill warn">Hanya lihat</span>' : ''}</div>
-    <div class="top-aplikasi"><button class="top-btn" id="aplikasiBtn" onclick="toggleAplikasi(event)" aria-label="Aplikasi" aria-haspopup="true" aria-expanded="false">${ikon('aplikasi')}</button>
-    <div class="aplikasi-panel" id="aplikasiPanel" hidden><div class="aplikasi-judul">Aplikasi Gezy</div>
+    <div class="top-aplikasi"><button class="top-btn aplikasi-btn" id="aplikasiBtn" onclick="toggleAplikasi(event)" aria-label="Aplikasi" title="Aplikasi" aria-haspopup="true" aria-expanded="false" aria-controls="aplikasiPanel">${ikon('aplikasi', 23, 1.8)}</button>
+    <div class="aplikasi-panel" id="aplikasiPanel" hidden role="menu" aria-label="Aplikasi Gezy">${namaSekolah ? `<p class="aplikasi-sekolah">${esc(namaSekolah)}</p>` : ''}
     <div id="aplikasiIsi"><p class="aplikasi-status">Memuat aplikasi…</p></div>
-    <a class="aplikasi-portal" id="aplikasiPortal" href="${esc(portal)}">Portal GezyLogin</a></div></div>
-    <button class="top-btn tema-ikon" onclick="toggleTema()" aria-label="Ganti tema">☀️</button>
+    <a class="aplikasi-portal" id="aplikasiPortal" href="${esc(portal)}">${ikon('beranda')}<span>Portal GezyLogin</span></a></div></div>
+    <button class="top-btn tema-ikon" onclick="toggleTema()" aria-label="Ganti tema" title="Ganti tema">☀️</button>
     <div class="top-notif"><button class="top-btn" id="notifBtn" onclick="toggleNotifikasi(event)" aria-label="Notifikasi" aria-expanded="false">${ikon('lonceng')}</button>
     <div class="notif-panel" id="notifPanel" hidden><p class="muted">Belum ada notifikasi</p></div></div></header>`
     : '';
@@ -299,9 +307,9 @@ function toggleNotifikasi(ev){if(ev)ev.stopPropagation();var p=document.getEleme
 var aplikasiDimuat=false;
 function tutupAplikasi(){var p=document.getElementById('aplikasiPanel');if(p)p.hidden=true;var b=document.getElementById('aplikasiBtn');if(b)b.setAttribute('aria-expanded','false');}
 function toggleAplikasi(ev){if(ev)ev.stopPropagation();var p=document.getElementById('aplikasiPanel');if(!p)return;var buka=p.hidden;p.hidden=!buka;var b=document.getElementById('aplikasiBtn');if(b)b.setAttribute('aria-expanded',String(buka));if(buka)muatAplikasi();}
-function ubinAplikasi(a){var el=document.createElement(a.di_sini||!a.href?'div':'a');el.className='aplikasi-ubin'+(a.di_sini?' di-sini':'');if(el.tagName==='A')el.href=a.href;if(a.di_sini)el.setAttribute('aria-current','true');
-var ikon=document.createElement('span');ikon.className='aplikasi-ikon';
-if(a.icon&&/^https?:\\/\\//.test(a.icon)){var img=document.createElement('img');img.src=a.icon;img.alt='';img.loading='lazy';ikon.appendChild(img);}
+function ubinAplikasi(a){var el=document.createElement(a.di_sini||!a.href?'span':'a');el.className='aplikasi-ubin'+(a.di_sini?' di-sini':'');if(el.tagName==='A')el.href=a.href;if(a.di_sini){el.setAttribute('aria-current','page');el.title='Sedang dibuka';}
+var ikon=document.createElement('span');ikon.className='aplikasi-ikon';ikon.setAttribute('aria-hidden','true');
+if(a.icon&&/^https?:\\/\\//.test(a.icon)){var img=document.createElement('img');img.src=a.icon;img.alt='';img.loading='lazy';img.referrerPolicy='no-referrer';ikon.appendChild(img);}
 else ikon.textContent=a.icon||(a.name||'?').trim().charAt(0).toUpperCase();
 var nama=document.createElement('span');nama.className='aplikasi-nama';nama.textContent=a.name||'';
 el.appendChild(ikon);el.appendChild(nama);
@@ -311,10 +319,10 @@ function muatAplikasi(){if(aplikasiDimuat)return;aplikasiDimuat=true;var isi=doc
 fetch('/api/aplikasi',{headers:{'Accept':'application/json'}}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json();}).then(function(d){
 var portal=document.getElementById('aplikasiPortal');if(portal&&d.portal)portal.href=d.portal;
 isi.textContent='';
-if(!d.apps||!d.apps.length){var s=document.createElement('p');s.className='aplikasi-status';s.textContent='Daftar aplikasi belum tersedia.';isi.appendChild(s);return;}
+if(!d.apps||!d.apps.length)return;
 var kisi=document.createElement('div');kisi.className='aplikasi-kisi';
 d.apps.forEach(function(a){kisi.appendChild(ubinAplikasi(a));});isi.appendChild(kisi);
-}).catch(function(){isi.textContent='';var s=document.createElement('p');s.className='aplikasi-status';s.textContent='Daftar aplikasi belum tersedia.';isi.appendChild(s);});}
+}).catch(function(){isi.textContent='';});}
 // Tombol mata kata sandi (1.11.1): field yang dirender fieldSandi()
 // sudah punya tombol; field password lain yang belum terbungkus
 // (mis. ditambah belakangan) dibungkus otomatis di sini — yang sudah
@@ -345,7 +353,7 @@ try{if(awal!==null)inp.setSelectionRange(awal,akhir);}catch(e){}
 });
 document.addEventListener('click',function(ev){var p=document.getElementById('notifPanel');if(p&&!p.hidden){p.hidden=true;var b=document.getElementById('notifBtn');if(b)b.setAttribute('aria-expanded','false');}
 var ap=document.getElementById('aplikasiPanel');if(ap&&!ap.hidden&&!ap.contains(ev.target))tutupAplikasi();});
-document.addEventListener('keydown',function(ev){if(ev.key==='Escape')tutupAplikasi();});
+document.addEventListener('keydown',function(ev){if(ev.key==='Escape'){var p=document.getElementById('aplikasiPanel');if(p&&!p.hidden){tutupAplikasi();var b=document.getElementById('aplikasiBtn');if(b)b.focus();}}});
 </script>${extra}</body></html>`;
 }
 
